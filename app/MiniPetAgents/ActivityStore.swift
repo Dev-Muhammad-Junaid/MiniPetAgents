@@ -146,6 +146,22 @@ final class ActivityStore {
         flush()
     }
 
+    /// Run `body` against an empty feed with saving suspended, then put the
+    /// real records back exactly as they were. Nothing it does reaches disk.
+    func isolated(_ body: () -> Void) {
+        let saved = records
+        let wasSuspended = savesSuspended
+        savesSuspended = true
+        records = []
+        defer {
+            saveWork?.cancel()
+            saveWork = nil
+            records = saved
+            savesSuspended = wasSuspended
+        }
+        body()
+    }
+
     // MARK: Reading
 
     /// Turns still running, newest first — these are what the feed floats up.
@@ -190,6 +206,11 @@ final class ActivityStore {
 
     private var saveWork: DispatchWorkItem?
 
+    /// While set, nothing is written to disk. The self-test runs against the
+    /// store with this on, so it can exercise real code without touching the
+    /// user's history.
+    private var savesSuspended = false
+
     /// Coalesced: a busy turn fires noteTool several times a second and each
     /// one would otherwise rewrite the whole file.
     private func scheduleSave() {
@@ -207,6 +228,7 @@ final class ActivityStore {
     }
 
     private func saveToDisk() {
+        guard !savesSuspended else { return }
         guard let data = try? JSONEncoder().encode(Self.prune(records)) else { return }
         try? data.write(to: Self.fileURL, options: .atomic)
     }

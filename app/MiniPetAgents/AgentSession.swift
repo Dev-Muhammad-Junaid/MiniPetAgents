@@ -723,7 +723,12 @@ enum FeatureSelfTest {
     /// so these pin the honesty rules as much as the mechanics.
     private static func activityFeed() {
         section("activity feed")
-        let store = ActivityStore.shared
+        // The store is the user's real history. The checks run against an
+        // isolated, unsaved feed so nothing here can reach the file on disk.
+        ActivityStore.shared.isolated { runActivityChecks(ActivityStore.shared) }
+    }
+
+    private static func runActivityChecks(_ store: ActivityStore) {
         store.clear()
 
         let a = store.beginTurn(petSlug: "pet-a", provider: .claude)
