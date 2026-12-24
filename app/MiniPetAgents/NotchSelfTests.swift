@@ -111,7 +111,8 @@ enum NotchSelfTest {
         for _ in 0..<40 where c.model.flight != nil { wait(0.1) }
         expect(c.model.flight == nil, "the travelling pet has landed")
         c.dismiss()
-        wait(0.9)
+        // It goes when the closing animation ends, which is later on a busy Mac.
+        for _ in 0..<40 where c.panel?.isVisible == true { wait(0.1) }
         expect(c.panel?.isVisible == false, "closed, the window is gone from the screen")
         expect(c.stages.nextDeadline == nil, "and no timer is running")
         c.stop()
