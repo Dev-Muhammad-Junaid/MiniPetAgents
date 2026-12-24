@@ -50,6 +50,12 @@ final class ActivityStore {
         /// or re-derive it; if a provider reports nothing, we show nothing
         /// rather than guessing at a number.
         var usageNote: String?
+        /// The numbers behind the note, so turns can be added up.
+        var usage: TurnUsage?
+        /// The first line of what was asked and of what came back. Optional so
+        /// that files written by earlier versions still load.
+        var prompt: String?
+        var reply: String?
         var failure: String?
         var remedy: Remedy?
 
@@ -57,15 +63,18 @@ final class ActivityStore {
 
         /// What this turn is doing, in the CLI's own terms.
         var activity: String {
-            if let tool = lastTool {
+            // Once a turn is over, what it achieved matters more than the last
+            // tool it happened to call.
+            if state == .done, let reply { return reply }
+            if state != .failed, let tool = lastTool {
                 if let detail = lastToolDetail, !detail.isEmpty { return "\(tool) · \(detail)" }
                 return tool
             }
             switch state {
             case .live:        return "Thinking"
-            case .done:        return toolCalls == 0 ? "Replied" : "\(toolCalls) tool calls"
+            case .done:        return reply ?? "Replied"
             case .failed:      return failure ?? "Failed"
-            case .interrupted: return "Interrupted — the app quit mid-turn"
+            case .interrupted: return failure ?? "Interrupted when the app quit"
             }
         }
     }
@@ -98,11 +107,12 @@ final class ActivityStore {
 
     // MARK: Writing
 
-    func beginTurn(petSlug: String, provider: AgentProvider) -> UUID {
+    func beginTurn(petSlug: String, provider: AgentProvider, prompt: String? = nil) -> UUID {
         let record = Record(id: UUID(), petSlug: petSlug, provider: provider,
                             state: .live, startedAt: Date(), endedAt: nil,
                             lastTool: nil, lastToolDetail: nil, toolCalls: 0,
-                            usageNote: nil, failure: nil, remedy: nil)
+                            usageNote: nil, prompt: prompt.map(Self.firstLine),
+                            failure: nil, remedy: nil)
         records.insert(record, at: 0)
         if records.count > Self.cap { records.removeLast(records.count - Self.cap) }
         announce()
@@ -121,11 +131,29 @@ final class ActivityStore {
         mutate(id) { $0.usageNote = note }
     }
 
-    func complete(_ id: UUID) {
+    func noteUsage(_ usage: TurnUsage, for id: UUID) {
+        mutate(id) {
+            $0.usage = usage
+            $0.usageNote = usage.note?.trimmingCharacters(in: .whitespaces)
+        }
+    }
+
+    func complete(_ id: UUID, reply: String? = nil) {
         mutate(id) {
             guard $0.state == .live else { return }
             $0.state = .done
             $0.endedAt = Date()
+            $0.reply = reply.map(Self.firstLine)
+        }
+    }
+
+    /// The user stopped it. Not a failure, and no longer running.
+    func stop(_ id: UUID) {
+        mutate(id) {
+            guard $0.state == .live else { return }
+            $0.state = .interrupted
+            $0.endedAt = Date()
+            $0.failure = "Stopped"
         }
     }
 
@@ -169,10 +197,22 @@ final class ActivityStore {
 
     /// Totals across every agent in the window, which is the number no single
     /// terminal can show you.
-    func totals(since interval: TimeInterval = 1_200) -> (turns: Int, failures: Int) {
+    struct Totals: Equatable {
+        var turns = 0
+        var failures = 0
+        var tokens = 0
+        /// Nil until some CLI reports a cost, so "free" is never implied.
+        var costUSD: Double?
+    }
+
+    func totals(since interval: TimeInterval = 1_200) -> Totals {
         let cutoff = Date().addingTimeInterval(-interval)
-        let recent = records.filter { $0.startedAt >= cutoff }
-        return (recent.count, recent.filter { $0.state == .failed }.count)
+        return records.filter { $0.startedAt >= cutoff }.reduce(into: Totals()) { t, r in
+            t.turns += 1
+            if r.state == .failed { t.failures += 1 }
+            t.tokens += r.usage?.tokens ?? 0
+            if let c = r.usage?.costUSD { t.costUSD = (t.costUSD ?? 0) + c }
+        }
     }
 
     // MARK: Internals
@@ -240,6 +280,15 @@ final class ActivityStore {
         // Newest first is an invariant the whole feed relies on; don't trust
         // the file to have preserved it.
         return Array(decoded.sorted { $0.startedAt > $1.startedAt }.prefix(cap))
+    }
+
+    /// The first line with something on it, without Markdown marks, short
+    /// enough for one row.
+    static func firstLine(_ text: String) -> String {
+        let line = text.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " \t#*->`")) }
+            .first { !$0.isEmpty } ?? ""
+        return String(line.prefix(160))
     }
 
     /// First line only, trimmed — a failure row has one line of space and a

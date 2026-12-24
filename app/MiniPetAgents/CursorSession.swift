@@ -19,12 +19,13 @@ class CursorSession: AgentSession {
     var onSessionReady: (() -> Void)?
     var onTurnComplete: (() -> Void)?
     var onProcessExit: (() -> Void)?
-    var onUsage: ((String) -> Void)?
+    var onUsage: ((TurnUsage) -> Void)?
     var onProviderCommands: (([String]) -> Void)?
 
     var history: [AgentMessage] = []
     var workingDirectory: URL?
     var model: String?
+    var access: AgentAccess = .ask
 
     // MARK: - Lifecycle
 
@@ -83,7 +84,12 @@ class CursorSession: AgentSession {
         // Non-interactive print mode with structured NDJSON output.
         // `--resume <chatId>` keeps context across turns; `--force` allows
         // file edits without an interactive approval prompt.
-        var args = ["-p", "--output-format", "stream-json", "--force"]
+        var args = ["-p", "--output-format", "stream-json"]
+        switch access {
+        case .ask:   args += ["--mode", "ask"]
+        case .edits: args += ["--force", "--sandbox", "enabled"]
+        case .full:  args += ["--force"]
+        }
         if let chatId = chatId {
             args += ["--resume", chatId]
         }
@@ -267,11 +273,11 @@ class CursorSession: AgentSession {
                 history.append(AgentMessage(role: .assistant, text: resultText))
             }
             if let usage = json["usage"] as? [String: Any],
-               let note = formatUsageNote(
+               let spent = TurnUsage.reported(
                     inputTokens: usage["input_tokens"] as? Int ?? usage["inputTokens"] as? Int,
                     outputTokens: usage["output_tokens"] as? Int ?? usage["outputTokens"] as? Int,
                     costUSD: json["total_cost_usd"] as? Double) {
-                onUsage?(note)
+                onUsage?(spent)
             }
             onTurnComplete?()
 

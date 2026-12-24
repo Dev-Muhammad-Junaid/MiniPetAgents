@@ -51,6 +51,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             EdgeSelfTest.run(provider: provider)
         }
 
+        // Writing to a CLI that has just died must be an error, not a crash.
+        signal(SIGPIPE, SIG_IGN)
         NSApp.setActivationPolicy(.accessory)
         PetLibrary.clearLegacyPinnedOrigins()
         controller = PetAgentsController()
@@ -74,7 +76,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Write the feed now rather than losing the last second of it to the
         // save coalescing window.
         ActivityStore.shared.flush()
-        controller?.characters.forEach { $0.session?.terminate() }
+        PetConversation.endAll()
     }
 
     // MARK: - Menu Bar
@@ -464,12 +466,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// Kill and relaunch the pet's CLI session (useful when an agent hangs).
     @objc func restartAgent(_ sender: NSMenuItem) {
         guard let slug = sender.representedObject as? String,
-              let char = controller?.characters.first(where: { $0.petSlug == slug }) else { return }
-        char.session?.terminate()
-        char.session = nil
-        char.ensureSession()
-        if let s = char.session { char.terminalView?.replayHistory(s.history) }
-        char.setStopButtonVisible(false)
+              !slug.isEmpty else { return }
+        PetConversation.of(slug).restart()
         rebuildMenuBar()
     }
 
@@ -504,12 +502,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// model) takes effect. The transcript view is preserved; the agent's
     /// in-conversation context restarts (same as Restart Agent).
     private func restartPetSession(slug: String) {
-        guard let char = controller?.characters.first(where: { $0.petSlug == slug }) else { return }
-        char.session?.terminate()
-        char.session = nil
-        char.ensureSession()
-        if let s = char.session { char.terminalView?.replayHistory(s.history) }
-        char.setStopButtonVisible(false)
+        PetConversation.of(slug).restart()
     }
 
     /// Prompt for a model name for this pet (blank = provider default).

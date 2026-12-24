@@ -20,12 +20,13 @@ class CodexSession: AgentSession {
     var onSessionReady: (() -> Void)?
     var onTurnComplete: (() -> Void)?
     var onProcessExit: (() -> Void)?
-    var onUsage: ((String) -> Void)?
+    var onUsage: ((TurnUsage) -> Void)?
     var onProviderCommands: (([String]) -> Void)?
 
     var history: [AgentMessage] = []
     var workingDirectory: URL?
     var model: String?
+    var access: AgentAccess = .ask
 
     // MARK: - Lifecycle
 
@@ -84,7 +85,13 @@ class CodexSession: AgentSession {
         } else {
             args = ["exec", "--json", "--skip-git-repo-check"]
         }
-        args += ["-c", "sandbox_mode=\"workspace-write\""]
+        let sandbox: String
+        switch access {
+        case .ask:   sandbox = "read-only"
+        case .edits: sandbox = "workspace-write"
+        case .full:  sandbox = "danger-full-access"
+        }
+        args += ["-c", "sandbox_mode=\"\(sandbox)\""]
         if let model = model { args += ["--model", model] }
         args.append(message)
         proc.arguments = args
@@ -249,10 +256,10 @@ class CodexSession: AgentSession {
         case "turn.completed":
             isBusy = false
             if let usage = json["usage"] as? [String: Any],
-               let note = formatUsageNote(inputTokens: usage["input_tokens"] as? Int,
+               let spent = TurnUsage.reported(inputTokens: usage["input_tokens"] as? Int,
                                           outputTokens: usage["output_tokens"] as? Int,
                                           costUSD: nil) {
-                onUsage?(note)
+                onUsage?(spent)
             }
             onTurnComplete?()
 

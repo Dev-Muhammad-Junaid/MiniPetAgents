@@ -1,0 +1,45 @@
+import Foundation
+
+/// The playful word shown while a pet works.
+///
+/// Every word belongs to a kind of work, so the fun part is still true: a pet
+/// that says "Burrowing" really is running a command. The line under the word
+/// always gives the plain facts. These are our own words, not any vendor's.
+enum StatusWords {
+    enum Work: String, CaseIterable {
+        case thinking, reading, searching, editing, running, web, planning, delegating
+    }
+
+    static let words: [Work: [String]] = [
+        .thinking:   ["Pondering", "Mulling it over", "Puzzling", "Daydreaming", "Chewing on it", "Noodling"],
+        .reading:    ["Sniffing around", "Nosing through", "Leafing through", "Peeking", "Snooping"],
+        .searching:  ["Tracking", "Foraging", "Following a scent", "Rummaging", "Hunting"],
+        .editing:    ["Tinkering", "Nest-building", "Whittling", "Stitching", "Grooming"],
+        .running:    ["Burrowing", "Scampering", "Zooming", "Digging", "Spelunking"],
+        .web:        ["Fetching", "Roaming", "Wandering afield", "Exploring"],
+        .planning:   ["Plotting a route", "Circling the spot", "Mapping it out", "Scheming"],
+        .delegating: ["Rallying the pack", "Calling in friends", "Herding"],
+    ]
+
+    /// Tool names differ between CLIs, so match on what they have in common.
+    static func work(forTool tool: String?) -> Work {
+        guard let name = tool?.lowercased(), !name.isEmpty else { return .thinking }
+        func has(_ parts: String...) -> Bool { parts.contains { name.contains($0) } }
+        if has("web", "fetch", "browser", "url") { return .web }
+        if has("task", "agent", "delegate") { return .delegating }
+        if has("todo", "plan") { return .planning }
+        if has("grep", "glob", "search", "find", "list", "ls") { return .searching }
+        if has("edit", "write", "patch", "filechange", "file_change", "create", "replace") { return .editing }
+        if has("bash", "shell", "command", "exec", "terminal", "run") { return .running }
+        if has("read", "view", "open", "cat") { return .reading }
+        return .thinking
+    }
+
+    /// The same turn and kind of work always give the same word, so it does
+    /// not flicker between redraws, and it changes when the work changes.
+    static func word(for work: Work, seed: UUID) -> String {
+        let list = words[work] ?? ["Working"]
+        let n = seed.uuidString.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFFFF }
+        return list[n % list.count]
+    }
+}

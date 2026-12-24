@@ -8,6 +8,13 @@
 
 /* Begin PBXBuildFile section */
 		A10000010000000000000001 /* LilAgentsApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000001 /* LilAgentsApp.swift */; };
+		A10000010000000000000052 /* PetConversation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000052 /* PetConversation.swift */; };
+		A10000010000000000000051 /* CarouselPhysics.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000051 /* CarouselPhysics.swift */; };
+		A10000010000000000000050 /* StatusWords.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000050 /* StatusWords.swift */; };
+		A1000001000000000000004F /* SpriteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000002000000000000004F /* SpriteView.swift */; };
+		A1000001000000000000004E /* NotchShape.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000002000000000000004E /* NotchShape.swift */; };
+		A1000001000000000000004D /* NotchGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000002000000000000004D /* NotchGeometry.swift */; };
+		A1000001000000000000004C /* NotchTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000002000000000000004C /* NotchTheme.swift */; };
 		A1000001000000000000004B /* NotchDemoData.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000002000000000000004B /* NotchDemoData.swift */; };
 		A1000001000000000000004A /* ActivityStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000002000000000000004A /* ActivityStore.swift */; };
 		A10000010000000000000049 /* NotchShelfView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000049 /* NotchShelfView.swift */; };
@@ -41,6 +48,13 @@
 
 /* Begin PBXFileReference section */
 		A10000020000000000000001 /* LilAgentsApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LilAgentsApp.swift; sourceTree = "<group>"; };
+		A10000020000000000000052 /* PetConversation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PetConversation.swift; sourceTree = "<group>"; };
+		A10000020000000000000051 /* CarouselPhysics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarouselPhysics.swift; sourceTree = "<group>"; };
+		A10000020000000000000050 /* StatusWords.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusWords.swift; sourceTree = "<group>"; };
+		A1000002000000000000004F /* SpriteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpriteView.swift; sourceTree = "<group>"; };
+		A1000002000000000000004E /* NotchShape.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchShape.swift; sourceTree = "<group>"; };
+		A1000002000000000000004D /* NotchGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchGeometry.swift; sourceTree = "<group>"; };
+		A1000002000000000000004C /* NotchTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchTheme.swift; sourceTree = "<group>"; };
 		A1000002000000000000004B /* NotchDemoData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchDemoData.swift; sourceTree = "<group>"; };
 		A1000002000000000000004A /* ActivityStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityStore.swift; sourceTree = "<group>"; };
 		A10000020000000000000049 /* NotchShelfView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchShelfView.swift; sourceTree = "<group>"; };
@@ -98,6 +112,13 @@
 			isa = PBXGroup;
 			children = (
 				A10000020000000000000001 /* LilAgentsApp.swift */,
+				A10000020000000000000052 /* PetConversation.swift */,
+				A10000020000000000000051 /* CarouselPhysics.swift */,
+				A10000020000000000000050 /* StatusWords.swift */,
+				A1000002000000000000004F /* SpriteView.swift */,
+				A1000002000000000000004E /* NotchShape.swift */,
+				A1000002000000000000004D /* NotchGeometry.swift */,
+				A1000002000000000000004C /* NotchTheme.swift */,
 				A1000002000000000000004B /* NotchDemoData.swift */,
 				A1000002000000000000004A /* ActivityStore.swift */,
 				A10000020000000000000049 /* NotchShelfView.swift */,
@@ -217,6 +238,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000010000000000000001 /* LilAgentsApp.swift in Sources */,
+				A10000010000000000000052 /* PetConversation.swift in Sources */,
+				A10000010000000000000051 /* CarouselPhysics.swift in Sources */,
+				A10000010000000000000050 /* StatusWords.swift in Sources */,
+				A1000001000000000000004F /* SpriteView.swift in Sources */,
+				A1000001000000000000004E /* NotchShape.swift in Sources */,
+				A1000001000000000000004D /* NotchGeometry.swift in Sources */,
+				A1000001000000000000004C /* NotchTheme.swift in Sources */,
 				A1000001000000000000004B /* NotchDemoData.swift in Sources */,
 				A1000001000000000000004A /* ActivityStore.swift in Sources */,
 				A10000010000000000000049 /* NotchShelfView.swift in Sources */,

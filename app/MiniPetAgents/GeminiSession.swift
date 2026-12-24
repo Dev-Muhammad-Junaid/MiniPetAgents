@@ -28,12 +28,13 @@ class GeminiSession: AgentSession {
     var onSessionReady: (() -> Void)?
     var onTurnComplete: (() -> Void)?
     var onProcessExit: (() -> Void)?
-    var onUsage: ((String) -> Void)?
+    var onUsage: ((TurnUsage) -> Void)?
     var onProviderCommands: (([String]) -> Void)?
 
     var history: [AgentMessage] = []
     var workingDirectory: URL?
     var model: String?
+    var access: AgentAccess = .ask
 
     // MARK: - Lifecycle
 

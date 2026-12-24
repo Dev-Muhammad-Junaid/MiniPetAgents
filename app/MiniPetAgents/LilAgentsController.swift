@@ -76,7 +76,6 @@ final class PetAgentsController {
     func despawn(slug: String) {
         guard let idx = characters.firstIndex(where: { $0.petSlug == slug }) else { return }
         let char = characters[idx]
-        char.session?.terminate()
         char.popoverWindow?.orderOut(nil)
         char.thinkingBubbleWindow?.orderOut(nil)
         char.window?.orderOut(nil)
@@ -117,16 +116,7 @@ final class PetAgentsController {
 
     /// Send a single prompt to every spawned pet (broadcast).
     func broadcast(message: String) {
-        for char in characters {
-            // ensureSession wires callbacks + history persistence; previously
-            // broadcast created bare sessions whose output went nowhere.
-            char.ensureSession()
-            char.beginActivityTurn()
-            char.session?.send(message: message)
-            // Sessions append the user message synchronously; refresh any
-            // open transcript so the broadcast prompt is visible.
-            char.terminalView?.replayHistory(char.session?.history ?? [])
-        }
+        for char in characters { char.conversation.send(message) }
     }
 
     func notifyTurnComplete(_ char: WalkerCharacter?) {

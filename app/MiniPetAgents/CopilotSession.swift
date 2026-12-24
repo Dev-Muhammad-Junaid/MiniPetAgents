@@ -18,12 +18,13 @@ class CopilotSession: AgentSession {
     var onSessionReady: (() -> Void)?
     var onTurnComplete: (() -> Void)?
     var onProcessExit: (() -> Void)?
-    var onUsage: ((String) -> Void)?
+    var onUsage: ((TurnUsage) -> Void)?
     var onProviderCommands: (([String]) -> Void)?
 
     var history: [AgentMessage] = []
     var workingDirectory: URL?
     var model: String?
+    var access: AgentAccess = .ask
 
     // MARK: - Lifecycle
 
@@ -72,7 +73,12 @@ class CopilotSession: AgentSession {
         } else {
             args.append("-s")
         }
-        args.append("--allow-all")
+        // With nobody at a terminal, Copilot refuses any tool it was not given.
+        switch access {
+        case .ask:   break
+        case .edits: args.append("--allow-tool=write")
+        case .full:  args.append("--allow-all")
+        }
         if let model = model { args += ["--model", model] }
         proc.arguments = args
 

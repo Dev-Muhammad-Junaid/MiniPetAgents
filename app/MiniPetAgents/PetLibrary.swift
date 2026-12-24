@@ -208,6 +208,19 @@ final class PetLibrary {
         }
     }
 
+    private static func accessKey(_ slug: String) -> String { "pet.\(slug).access" }
+
+    /// What the pet's agent may do without asking. Asking first unless the
+    /// user has said otherwise for this pet.
+    static func access(for slug: String) -> AgentAccess {
+        UserDefaults.standard.string(forKey: accessKey(slug)).flatMap(AgentAccess.init) ?? .ask
+    }
+
+    static func setAccess(_ access: AgentAccess, for slug: String) {
+        UserDefaults.standard.set(access.rawValue, forKey: accessKey(slug))
+        NotificationCenter.default.post(name: didChange, object: nil)
+    }
+
     private static func modelKey(_ slug: String) -> String { "pet.\(slug).model" }
 
     /// Per-pet model name passed via --model. nil = provider default.
@@ -373,6 +386,7 @@ final class PetLibrary {
 
     /// All per-pet UserDefaults key suffixes we own. Used to clean up when a slug disappears.
     private static let perPetKeySuffixes: [String] = [
+        "access",
         "placement", "provider", "spawned",
         "displayHeight", "pinnedScreenOrigin",
         "movementMode", "walkSpeed",

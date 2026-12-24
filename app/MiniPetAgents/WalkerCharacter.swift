@@ -205,8 +205,6 @@ class WalkerCharacter {
     var stackIndex: Int = 0
     /// Actual on-screen Y used by StackPlacement for smooth lerp. -9999 = unset (snap on first tick).
     var stackCurrentY: CGFloat = -9999
-    /// ID of the currently active chat session (persisted to HistoryStore).
-    private var currentSessionId: String?
     var isBallistic: Bool = false
     private var ballisticVx: CGFloat = 0
     private var ballisticVy: CGFloat = 0
@@ -229,12 +227,13 @@ class WalkerCharacter {
     weak var stopButton: NSButton?
     weak var workingDirButton: NSButton?
     weak var chatTitleLabel: NSTextField?
-    var session: (any AgentSession)?
+    /// The pet's conversation. Shared with the notch, so both show the same one.
+    var conversation: PetConversation { PetConversation.of(petSlug) }
+    var session: (any AgentSession)? { conversation.session }
     var clickOutsideMonitor: Any?
     var escapeKeyMonitor: Any?
-    var currentStreamingText = ""
     /// Slash commands advertised by the provider's CLI (from its init event).
-    var providerCommands: [String] = []
+    var providerCommands: [String] { conversation.commands }
     weak var controller: PetAgentsController?
     var themeOverride: PopoverTheme?
     var providerOverride: AgentProvider?
@@ -258,9 +257,6 @@ class WalkerCharacter {
     private(set) var spriteState: PetState = .idle {
         didSet { if oldValue != spriteState { animator?.play(state: spriteState) } }
     }
-    /// The turn this pet currently has in flight, as the Activity feed knows
-    /// it. nil between turns.
-    private var activityTurn: UUID?
 
     /// CACurrentMediaTime() of the last session-callback-induced state change.
     /// `BehaviorPlanner` waits a quiet window after this before picking new states.
@@ -332,6 +328,7 @@ class WalkerCharacter {
     // MARK: - Setup
 
     func setup() {
+        conversation.observe(self) { [weak self] in self?.conversationDid($0) }
         spriteLayer = CALayer()
         spriteLayer.contentsGravity = .resizeAspect
         spriteLayer.backgroundColor = NSColor.clear.cgColor
@@ -602,33 +599,6 @@ class WalkerCharacter {
     /// rather than a separate icon set, so the two can never disagree.
     func currentSpriteFrame() -> NSImage? {
         animator?.currentFrameImage ?? (spriteLayer?.contents as? NSImage)
-    }
-
-    // MARK: - Activity feed
-
-    enum ActivityOutcome {
-        case completed
-        case failed(String)
-    }
-
-    /// Open a row in the Activity feed for the turn about to start. Called on
-    /// send rather than on the first event, so a turn that dies before it says
-    /// anything still shows up instead of vanishing silently.
-    func beginActivityTurn() {
-        guard activityTurn == nil else { return }
-        activityTurn = ActivityStore.shared.beginTurn(petSlug: petSlug,
-                                                      provider: resolvedProvider)
-    }
-
-    func endActivityTurn(_ outcome: ActivityOutcome) {
-        guard let turn = activityTurn else { return }
-        switch outcome {
-        case .completed:
-            ActivityStore.shared.complete(turn)
-        case .failed(let message):
-            ActivityStore.shared.fail(turn, message: message, provider: resolvedProvider)
-        }
-        activityTurn = nil
     }
 
     // MARK: - Alpha hit testing
@@ -970,9 +940,7 @@ class WalkerCharacter {
         terminal.provider = provider
         terminal.autoresizingMask = [.width, .height]
         terminal.onSendMessage = { [weak self] message, attachments in
-            self?.beginActivityTurn()
-            self?.session?.send(message: message, attachments: attachments)
-            self?.setStopButtonVisible(true)
+            self?.conversation.send(message, attachments: attachments)
         }
         terminal.onSlashCommand = { [weak self] name in
             guard let self = self else { return }
@@ -1009,57 +977,17 @@ class WalkerCharacter {
         closePopover()
     }
 
-    /// Create + wire a session if one doesn't exist yet. Safe to call from
-    /// anywhere (popover open, broadcast, menu actions).
-    func ensureSession() {
-        guard session == nil else { return }
-        // Restore the latest persisted session on first open.
-        if currentSessionId == nil,
-           let latest = HistoryStore.loadLatest(key: historyKey()) {
-            currentSessionId = latest.id
-            // Show past messages but start the CLI fresh (its context
-            // doesn't survive app restarts anyway).
-        }
-        if currentSessionId == nil {
-            currentSessionId = HistoryStore.newSessionId()
-        }
-        let newSession = resolvedProvider.createSession()
-        if let sid = currentSessionId {
-            newSession.history = HistoryStore.load(key: historyKey(), sessionId: sid)
-        }
-        session = newSession
-        // Per-pet working directory (nil = home). cwd is fixed at launch, so a
-        // change restarts the session via the menu action below.
-        newSession.workingDirectory = PetLibrary.preferredWorkingDirectory(for: petSlug)
-        newSession.model = PetLibrary.preferredModel(for: petSlug)
-        wireSession(newSession, providerName: resolvedProvider.displayName)
-        newSession.start()
-    }
+    func ensureSession() { conversation.ensureSession() }
 
     /// Drop the current session entirely (provider switch, reset, etc.).
-    func resetSession() {
-        session?.terminate()
-        session = nil
-        currentSessionId = nil
-    }
+    func resetSession() { conversation.reset() }
 
-    /// Start a fresh session, preserving the current one on disk. Restarts
-    /// the underlying CLI so the agent's context is truly cleared — not just
-    /// the transcript view.
-    @objc func startNewSession() {
-        session?.terminate()
-        session = nil
-        currentSessionId = HistoryStore.newSessionId()
-        ensureSession()
-        terminalView?.replayHistory([])
-        // The new session is idle — clear any leftover "stop" affordance/state.
-        setStopButtonVisible(false)
-        setSpriteState(.idle, source: .session)
-    }
+    /// Start a fresh session, keeping the current one on disk.
+    @objc func startNewSession() { conversation.startNew() }
 
     /// Pop a menu listing past sessions; selecting one loads it.
     @objc func showSessionsMenu(_ sender: NSButton) {
-        let sessions = HistoryStore.listSessions(key: historyKey())
+        let sessions = HistoryStore.listSessions(key: conversation.historyKey)
         guard !sessions.isEmpty else {
             let alert = NSAlert()
             alert.messageText = "No saved sessions yet"
@@ -1080,7 +1008,7 @@ class WalkerCharacter {
             item.target = self
             item.representedObject = s.id
             // Mark current session with a checkmark.
-            item.state = (s.id == currentSessionId) ? .on : .off
+            item.state = (s.id == conversation.sessionId) ? .on : .off
             let detail = NSAttributedString(
                 string: "\(title)\n\(when) · \(s.messageCount) message\(s.messageCount == 1 ? "" : "s")",
                 attributes: [.font: NSFont.menuFont(ofSize: 12)])
@@ -1106,12 +1034,7 @@ class WalkerCharacter {
         menu.popUp(positioning: menu.items.first, at: origin, in: sender.superview)
     }
 
-    @objc private func deleteCurrentSession() {
-        if let sid = currentSessionId {
-            HistoryStore.delete(key: historyKey(), sessionId: sid)
-        }
-        startNewSession()
-    }
+    @objc private func deleteCurrentSession() { conversation.deleteCurrent() }
 
     @objc private func clearAllHistory() {
         let alert = NSAlert()
@@ -1120,95 +1043,68 @@ class WalkerCharacter {
         alert.addButton(withTitle: "Clear All")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        for s in HistoryStore.listSessions(key: historyKey()) {
-            HistoryStore.delete(key: historyKey(), sessionId: s.id)
-        }
-        startNewSession()
+        conversation.clearHistory()
     }
 
     @objc private func loadSessionFromMenuItem(_ item: NSMenuItem) {
         guard let sid = item.representedObject as? String else { return }
-        loadSession(id: sid)
+        conversation.load(id: sid)
     }
 
-    private func loadSession(id: String) {
-        guard id != currentSessionId else { return }
-        let messages = HistoryStore.load(key: historyKey(), sessionId: id)
-        currentSessionId = id
-        // Restart the CLI so a busy/old conversation doesn't keep writing
-        // into the newly loaded one.
-        session?.terminate()
-        session = nil
-        ensureSession()
-        session?.history = messages
-        terminalView?.replayHistory(messages)
-        setStopButtonVisible(false)
-        setSpriteState(.idle, source: .session)
-    }
-
-    private func historyKey() -> String {
-        let slug = petSlug.isEmpty ? "unknown" : petSlug
-        return "\(slug)-\(resolvedProvider.rawValue)"
-    }
-
-    private func wireSession(_ session: any AgentSession, providerName: String) {
-        session.onText = { [weak self] text in
-            self?.currentStreamingText += text
-            self?.terminalView?.appendStreamingText(text)
-            // Chat is open — pet is in `.review`. Streaming doesn't change
-            // state. (Used to flip to `.waving`, which now belongs to hover.)
-            self?.setSpriteState(.review, source: .session)
-        }
-        session.onTurnComplete = { [weak self] in
-            self?.endActivityTurn(.completed)
-            self?.setStopButtonVisible(false)
-            self?.terminalView?.endStreaming()
-            self?.playCompletionSound()
-            self?.showCompletionBubble()
-            // Pet plays `.jumping` and *stays* there until the user clicks
-            // the completion bubble. The planner is gated on
-            // `showingCompletion` so it won't sweep this back to .idle.
-            self?.setSpriteState(.jumping, source: .session)
-            self?.controller?.notifyTurnComplete(self)
-            // Persist conversation history after every completed turn.
-            if let self, let session = self.session, let sid = self.currentSessionId {
-                HistoryStore.save(key: self.historyKey(), sessionId: sid, messages: session.history)
-            }
-        }
-        session.onError = { [weak self] text in
-            self?.endActivityTurn(.failed(text))
-            self?.setStopButtonVisible(false)
-            self?.terminalView?.appendError(text)
-            self?.setSpriteState(.failed, source: .session)
-        }
-        session.onToolUse = { [weak self] toolName, input in
-            guard let self = self else { return }
-            let summary = self.formatToolInput(input)
-            if let turn = self.activityTurn {
-                ActivityStore.shared.noteTool(toolName, detail: summary, for: turn)
-            }
-            self.terminalView?.appendToolUse(toolName: toolName, summary: summary)
-            self.setSpriteState(.review, source: .session)
-        }
-        session.onToolResult = { [weak self] summary, isError in
-            self?.terminalView?.appendToolResult(summary: summary, isError: isError)
-        }
-        session.onUsage = { [weak self] note in
-            guard let self = self else { return }
-            if let turn = self.activityTurn {
-                ActivityStore.shared.noteUsage(note, for: turn)
-            }
-            self.terminalView?.appendSystemNote(note)
-        }
-        session.onProviderCommands = { [weak self] cmds in
-            self?.providerCommands = cmds
-            self?.terminalView?.setProviderCommands(cmds)
-        }
-        session.onProcessExit = { [weak self] in
-            self?.setStopButtonVisible(false)
-            self?.terminalView?.endStreaming()
-            self?.terminalView?.appendError("\(providerName) session ended.")
-            self?.setSpriteState(.idle, source: .session)
+    /// Reflect what the conversation is doing, in the chat window and in the
+    /// pet itself.
+    private func conversationDid(_ event: PetConversation.Event) {
+        switch event {
+        case .began:
+            setStopButtonVisible(true)
+        case .text(let text):
+            terminalView?.appendStreamingText(text)
+            setSpriteState(.review, source: .session)
+        case .toolUse(let name, let summary):
+            terminalView?.appendToolUse(toolName: name, summary: summary)
+            setSpriteState(.review, source: .session)
+        case .toolResult(let summary, let isError):
+            terminalView?.appendToolResult(summary: summary, isError: isError)
+        case .usage(let usage):
+            if let note = usage.note { terminalView?.appendSystemNote(note) }
+        case .commands(let names):
+            terminalView?.setProviderCommands(names)
+        case .finished:
+            setStopButtonVisible(false)
+            terminalView?.endStreaming()
+            playCompletionSound()
+            showCompletionBubble()
+            // The pet jumps and keeps jumping until the bubble is clicked. The
+            // planner leaves it alone while `showingCompletion` is set.
+            setSpriteState(.jumping, source: .session)
+            controller?.notifyTurnComplete(self)
+        case .failed(let message):
+            setStopButtonVisible(false)
+            terminalView?.appendError(message)
+            setSpriteState(.failed, source: .session)
+        case .refused(let why):
+            terminalView?.appendSystemNote(why)
+        case .stopped:
+            setStopButtonVisible(false)
+            terminalView?.appendSystemNote("⏹ Stopped.")
+            setSpriteState(.idle, source: .session)
+        case .asked(let request):
+            terminalView?.appendSystemNote("Waiting for your OK in the notch: \(request.tool) \(request.detail)")
+            setSpriteState(.waiting, source: .session)
+        case .answered:
+            setSpriteState(.review, source: .session)
+        case .exited(let provider):
+            setStopButtonVisible(false)
+            terminalView?.endStreaming()
+            terminalView?.appendSystemNote("\(provider) session ended. Your next message starts a new one.")
+            setSpriteState(.idle, source: .session)
+        case .replaced:
+            terminalView?.endStreaming()
+            terminalView?.replayHistory(conversation.messages)
+            setStopButtonVisible(conversation.isBusy)
+            setSpriteState(.idle, source: .session)
+            updateWorkingDirButtonTooltip()
+            chatTitleLabel?.stringValue = chatTitleString(theme: resolvedTheme, provider: resolvedProvider)
         }
     }
 
@@ -1216,21 +1112,8 @@ class WalkerCharacter {
         stopButton?.isHidden = !visible
     }
 
-    /// Cancel the in-flight turn. Keeps the conversation; the transcript stays.
-    @objc func stopCurrentTurn() {
-        guard let session = session, session.isBusy else {
-            setStopButtonVisible(false)
-            return
-        }
-        session.interrupt()
-        setStopButtonVisible(false)
-        terminalView?.appendSystemNote("⏹ Stopped.")
-        setSpriteState(.idle, source: .session)
-        // Persist whatever was captured before the stop.
-        if let sid = currentSessionId {
-            HistoryStore.save(key: historyKey(), sessionId: sid, messages: session.history)
-        }
-    }
+    /// Cancel the turn that is running. The transcript stays.
+    @objc func stopCurrentTurn() { conversation.stop() }
 
     // MARK: - Working directory (chat title-bar control)
 
@@ -1359,15 +1242,7 @@ class WalkerCharacter {
 
     /// The CLI's cwd is fixed at launch, so restart the session to apply a new
     /// folder. Transcript is preserved; the agent's in-conversation context restarts.
-    private func applyWorkingDirChange() {
-        session?.terminate()
-        session = nil
-        ensureSession()
-        if let s = session { terminalView?.replayHistory(s.history) }
-        updateWorkingDirButtonTooltip()
-        chatTitleLabel?.stringValue = chatTitleString(theme: resolvedTheme, provider: resolvedProvider)
-        setStopButtonVisible(false)
-    }
+    private func applyWorkingDirChange() { conversation.restart() }
 
     /// Title-bar text: "slug · Provider" plus the working folder when set.
     private func chatTitleString(theme t: PopoverTheme, provider: AgentProvider) -> String {
@@ -1376,13 +1251,6 @@ class WalkerCharacter {
             s += " · 📁 \(wd.lastPathComponent)"
         }
         return s
-    }
-
-    private func formatToolInput(_ input: [String: Any]) -> String {
-        if let cmd = input["command"] as? String { return cmd }
-        if let path = input["file_path"] as? String { return path }
-        if let pattern = input["pattern"] as? String { return pattern }
-        return input.keys.sorted().prefix(3).joined(separator: ", ")
     }
 
     func updatePopoverPosition() {

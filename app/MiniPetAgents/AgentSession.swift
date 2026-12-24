@@ -28,6 +28,14 @@ enum AgentProvider: String, CaseIterable, Codable {
         }
     }
 
+    /// The provider a pet really uses: its own choice, else the app default.
+    /// A pet pinned to a provider that is now hidden falls back too.
+    static func resolved(for slug: String) -> AgentProvider {
+        guard let own = PetLibrary.preferredProvider(for: slug), selectableCases.contains(own)
+        else { return current }
+        return own
+    }
+
     var displayName: String {
         switch self {
         case .claude:  return "Claude"
@@ -282,6 +290,42 @@ struct AgentMessage: Codable {
 
 // MARK: - Usage formatting
 
+/// What a turn used, exactly as the CLI reported it. Anything the CLI did not
+/// say stays nil: the app never estimates a number.
+struct TurnUsage: Equatable, Codable {
+    var inputTokens: Int?
+    var outputTokens: Int?
+    var costUSD: Double?
+
+    /// Nil when there is nothing to report.
+    static func reported(inputTokens: Int?, outputTokens: Int?, costUSD: Double?) -> TurnUsage? {
+        guard inputTokens != nil || outputTokens != nil || (costUSD ?? 0) > 0 else { return nil }
+        return TurnUsage(inputTokens: inputTokens, outputTokens: outputTokens, costUSD: costUSD)
+    }
+
+    var tokens: Int? {
+        inputTokens == nil && outputTokens == nil ? nil : (inputTokens ?? 0) + (outputTokens ?? 0)
+    }
+
+    var note: String? {
+        formatUsageNote(inputTokens: inputTokens, outputTokens: outputTokens, costUSD: costUSD)
+    }
+
+    /// 840, 2.1k, 34k, 1.2M
+    static func compact(_ n: Int) -> String {
+        switch n {
+        case ..<1_000:     return "\(n)"
+        case ..<10_000:    return String(format: "%.1fk", Double(n) / 1_000).replacingOccurrences(of: ".0k", with: "k")
+        case ..<1_000_000: return "\(n / 1_000)k"
+        default:           return String(format: "%.1fM", Double(n) / 1_000_000)
+        }
+    }
+
+    static func money(_ usd: Double) -> String {
+        usd < 0.01 ? "<$0.01" : String(format: "$%.2f", usd)
+    }
+}
+
 /// Build a compact "↑in ↓out tok · $cost" line from whatever a provider reports.
 /// Returns nil when there's nothing useful to show.
 func formatUsageNote(inputTokens: Int?, outputTokens: Int?, costUSD: Double?) -> String? {
@@ -300,6 +344,96 @@ func formatUsageNote(inputTokens: Int?, outputTokens: Int?, costUSD: Double?) ->
     return "  " + parts.joined(separator: " · ")
 }
 
+// MARK: - Access
+
+/// How much a pet's agent may do without asking.
+///
+/// The app used to start every CLI with its "skip all permissions" flag, in
+/// the user's home folder. That is not something to hand to a stranger, so
+/// asking first is now the default and full access is a choice made per pet.
+enum AgentAccess: String, CaseIterable, Codable {
+    case ask, edits, full
+
+    var title: String {
+        switch self {
+        case .ask:   return "Ask first"
+        case .edits: return "Edit files"
+        case .full:  return "Full access"
+        }
+    }
+
+    /// Only Claude can put a question to the app part-way through a turn. The
+    /// others decide everything at launch, so for them "Ask first" has to mean
+    /// "look but don't touch", and the setting says so.
+    func explanation(for provider: AgentProvider) -> String {
+        switch (self, provider) {
+        case (.ask, .claude):   return "Asks you in the notch before it changes or runs anything."
+        case (.ask, _):         return "Can read and answer, but not change files. \(provider.displayName) can't ask from here."
+        case (.edits, .claude): return "Edits files freely. Asks before running commands."
+        case (.edits, _):       return "Can edit files in its folder."
+        case (.full, _):        return "Runs anything without asking. Use only where that is safe."
+        }
+    }
+}
+
+/// An agent asking whether it may go ahead.
+struct PermissionRequest: Identifiable {
+    struct Question: Equatable {
+        struct Option: Equatable { let label: String; let detail: String }
+        let text: String
+        let options: [Option]
+        let allowsSeveral: Bool
+    }
+    enum Kind: Equatable {
+        case tool
+        case plan(String)
+        case questions([Question])
+    }
+
+    let id: String
+    let provider: AgentProvider
+    let tool: String
+    /// The exact command or path. Never shortened here: people should be able
+    /// to read all of what they are agreeing to.
+    let detail: String
+    let kind: Kind
+    let input: [String: Any]
+    /// Rules the CLI offers to remember, passed back untouched.
+    let suggestions: [[String: Any]]
+
+    init(id: String, provider: AgentProvider, tool: String, input: [String: Any],
+         suggestions: [[String: Any]] = []) {
+        self.id = id
+        self.provider = provider
+        self.tool = tool
+        self.input = input
+        self.suggestions = suggestions
+        detail = PetConversation.summary(of: input)
+        if tool == "ExitPlanMode", let plan = input["plan"] as? String {
+            kind = .plan(plan)
+        } else if tool == "AskUserQuestion", let raw = input["questions"] as? [[String: Any]], !raw.isEmpty {
+            kind = .questions(raw.map { q in
+                Question(text: q["question"] as? String ?? "",
+                         options: (q["options"] as? [[String: Any]] ?? []).map {
+                             .init(label: $0["label"] as? String ?? "", detail: $0["description"] as? String ?? "")
+                         },
+                         allowsSeveral: q["multiSelect"] as? Bool ?? false)
+            })
+        } else {
+            kind = .tool
+        }
+    }
+}
+
+enum PermissionDecision {
+    case allow
+    /// Allow this and whatever rule the CLI suggested, until the chat ends.
+    case allowForChat
+    case deny
+    /// Answers to `Kind.questions`, keyed by the question's text.
+    case answer([String: String])
+}
+
 // MARK: - Session Protocol
 
 protocol AgentSession: AnyObject {
@@ -312,6 +446,8 @@ protocol AgentSession: AnyObject {
     var workingDirectory: URL? { get set }
     /// Model passed to the CLI via --model. nil = the provider's default.
     var model: String? { get set }
+    /// Set before `start()`, like the folder and the model.
+    var access: AgentAccess { get set }
 
     var onText: ((String) -> Void)? { get set }
     var onError: ((String) -> Void)? { get set }
@@ -321,9 +457,15 @@ protocol AgentSession: AnyObject {
     var onTurnComplete: (() -> Void)? { get set }
     var onProcessExit: (() -> Void)? { get set }
     /// Per-turn usage line (tokens / cost) when the provider reports it.
-    var onUsage: ((String) -> Void)? { get set }
+    var onUsage: ((TurnUsage) -> Void)? { get set }
     /// Slash commands the provider advertises (e.g. from Claude's init event).
     var onProviderCommands: (([String]) -> Void)? { get set }
+
+    /// The agent is waiting for an answer. Only Claude can do this today.
+    var onPermission: ((PermissionRequest) -> Void)? { get set }
+    /// The agent stopped waiting, so the question should disappear.
+    var onPermissionWithdrawn: ((String) -> Void)? { get set }
+    func answer(_ request: PermissionRequest, _ decision: PermissionDecision)
 
     func start()
     func send(message: String)
@@ -338,6 +480,10 @@ protocol AgentSession: AnyObject {
 }
 
 extension AgentSession {
+    var onPermission: ((PermissionRequest) -> Void)? { get { nil } set {} }
+    var onPermissionWithdrawn: ((String) -> Void)? { get { nil } set {} }
+    func answer(_ request: PermissionRequest, _ decision: PermissionDecision) {}
+
     func listModels(completion: @escaping ([String]) -> Void) { completion([]) }
 }
 
@@ -778,8 +924,8 @@ enum FeatureSelfTest {
         expect(ActivityStore.shortFailure(String(repeating: "x", count: 300)).count == 90,
                "a long failure is truncated to fit one row")
 
-        let (turns, failures) = store.totals()
-        expect(turns == 4 && failures == 2, "totals count turns and failures across every pet")
+        let totals = store.totals()
+        expect(totals.turns == 4 && totals.failures == 2, "totals count turns and failures across every pet")
 
         // --- persistence ---
         // A turn still running when the app quit did not fail; we never found
