@@ -1,0 +1,67 @@
+name: Bug
+description: Something in the app looks wrong or behaves wrong.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If a pet answers with an error or never answers, please use **A provider CLI stopped working** instead. It asks for different things.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead. For anything visual, drop in a short screen recording. It is worth more than any description.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen again
+      placeholder: |
+        1. Let the pet roam the desktop
+        2. Throw it at the left edge
+        3. …
+    validations:
+      required: true
+
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      placeholder: "15.8"
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: App version or commit
+      description: Settings → About shows the version. If you built it yourself, run `git rev-parse --short HEAD`.
+    validations:
+      required: true
+
+  - type: input
+    id: mac
+    attributes:
+      label: Mac and displays
+      description: Matters most for the notch, the dock and screen edges.
+      placeholder: MacBook Pro 14-inch (notch), plus one external display
+
+  - type: input
+    id: pet
+    attributes:
+      label: Pet, and where it lives
+      placeholder: Pip, in the notch
+
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Provider the pet was set to
+      options:
+        - Claude Code
+        - Codex
+        - Copilot
+        - Cursor
+        - Not related to chat

@@ -1,0 +1,90 @@
+name: A provider CLI stopped working
+description: A pet shows an error or never answers, often after Claude Code, Codex, Copilot or Cursor updated.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        These CLIs change their flags and output often, and each change can break one provider here. Your report is usually the first sign.
+
+        **Before you paste anything, remove tokens, API keys and private paths.** Issues are public.
+
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Which CLI
+      options:
+        - Claude Code (claude)
+        - Codex (codex)
+        - Copilot (copilot)
+        - Cursor (cursor-agent)
+    validations:
+      required: true
+
+  - type: input
+    id: cli-version
+    attributes:
+      label: CLI version
+      description: Run it with `--version`, for example `codex --version`.
+    validations:
+      required: true
+
+  - type: textarea
+    id: symptom
+    attributes:
+      label: What the pet does
+      description: Paste the exact error text. If there is none, say what you see, for example "stays in the thinking pose".
+    validations:
+      required: true
+
+  - type: dropdown
+    id: terminal
+    attributes:
+      label: Does the same CLI answer in Terminal?
+      description: If it doesn't, the problem is with the CLI or its sign-in, not with this app.
+      options:
+        - "Yes"
+        - "No"
+        - I haven't tried
+    validations:
+      required: true
+
+  - type: dropdown
+    id: access
+    attributes:
+      label: Permission
+      description: The pet's setting under Settings → Pets. On "Ask first", only Claude can ask you. The other CLIs can read and answer, but not change files.
+      options:
+        - Ask first
+        - Edit files
+        - Full access
+    validations:
+      required: true
+
+  - type: dropdown
+    id: when
+    attributes:
+      label: When does it fail?
+      description: Most of these CLIs need a different command for follow-ups, so this narrows it down a lot.
+      options:
+        - On every message
+        - Only on follow-up messages
+        - Only sometimes
+    validations:
+      required: true
+
+  - type: textarea
+    id: check-agents
+    attributes:
+      label: Output of check-agents.py
+      description: |
+        If you have a clone of this repo, run `./scripts/check-agents.py`. It is free, sends nothing to a model, and shows whether the CLI still accepts what the app passes.
+      render: text
+
+  - type: input
+    id: versions
+    attributes:
+      label: macOS version, and app version or commit
+      placeholder: macOS 15.8, app 0.2.0
+    validations:
+      required: true
