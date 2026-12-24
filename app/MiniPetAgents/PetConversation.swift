@@ -71,8 +71,18 @@ final class PetConversation {
 
     private init(slug: String) { self.slug = slug }
 
+    /// With a stand-in for the agent, so that the tests need no real one.
+    init(slug: String, session: any AgentSession) {
+        self.slug = slug
+        self.session = session
+        wire(session)
+    }
+
     var provider: AgentProvider { AgentProvider.resolved(for: slug) }
     var isBusy: Bool { session?.isBusy ?? false }
+    /// True from the moment a message is sent. The agent itself is only busy
+    /// once it has started, which can take seconds the first time.
+    private var isTaken: Bool { isBusy || status == .working || status == .needsYou }
     var workingDirectory: URL? { PetLibrary.preferredWorkingDirectory(for: slug) }
 
     /// The transcript, read from disk if no session has started yet.
@@ -107,7 +117,7 @@ final class PetConversation {
     func send(_ message: String, attachments: [ChatAttachment] = []) {
         let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !attachments.isEmpty else { return }
-        guard !isBusy else {
+        guard !isTaken else {
             emit(.refused("Still working on the last message. Stop it first, or wait."))
             return
         }
@@ -146,7 +156,7 @@ final class PetConversation {
     }
 
     func stop() {
-        guard let session, isBusy || status == .working || status == .needsYou else { return }
+        guard let session, isTaken else { return }
         session.interrupt()
         settle(.stopped)
         save()

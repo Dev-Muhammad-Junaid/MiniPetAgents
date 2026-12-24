@@ -121,7 +121,7 @@ enum AgentSelfTest {
 
     /// Synchronous PATH lookup. ShellEnvironment.findBinary is async and the
     /// run loop isn't turning yet at this point, so resolve it directly.
-    private static func installedBinary(for provider: AgentProvider) -> String? {
+    fileprivate static func installedBinary(for provider: AgentProvider) -> String? {
         let path = ShellEnvironment.processEnvironment()["PATH"] ?? ""
         let dirs = path.split(separator: ":").map(String.init)
         for name in provider.binaryCandidates {
@@ -492,12 +492,19 @@ enum EdgeSelfTest {
     private static var failures = 0
     private static var checks = 0
 
-    static func run(provider: AgentProvider) -> Never {
+    /// Uses the first agent that is installed, unless one is named.
+    static func run(provider asked: AgentProvider?) -> Never {
         setvbuf(stdout, nil, _IONBF, 0)
         print("")
+        let choices = asked.map { [$0] } ?? [.codex, .claude, .copilot, .gemini, .cursor]
+        guard let provider = choices.first(where: { AgentSelfTest.installedBinary(for: $0) != nil }) else {
+            print("Not run: \(asked.map { "\($0.displayName) is not" } ?? "no agent is") installed on this Mac.")
+            fflush(stdout)
+            exit(1)
+        }
         print("  edge cases via \(provider.rawValue)")
         badWorkingDirectory(provider)
-        busyGuard(provider)
+        busyDuringTurn(provider)
         killedMidTurn(provider)
         terminateIsClean(provider)
         print("")
@@ -528,25 +535,18 @@ enum EdgeSelfTest {
         expect(!session.isBusy, "E-08 the session doesn't stay busy afterwards")
     }
 
-    /// E-05 — a second prompt while one is in flight is refused with an
-    /// explanation, and does not disturb the turn already running.
-    private static func busyGuard(_ provider: AgentProvider) {
+    /// E-05 — the agent counts as busy for as long as its turn runs, and not
+    /// after. That a second message is refused meanwhile is a feature check.
+    private static func busyDuringTurn(_ provider: AgentProvider) {
         let session = provider.createSession()
-        var messages: [String] = []
-        session.onError = { messages.append($0) }
         session.start()
         pump(until: { session.isRunning }, for: 15)
         session.send(message: "Count slowly to twenty, one number per line.")
-        pump(until: { session.isBusy }, for: 10)
-        let wasBusy = session.isBusy
-        session.send(message: "second message while busy")
-        pump(until: { !messages.isEmpty }, for: 5)
+        pump(until: { !session.isBusy }, for: 1)
+        expect(session.isBusy, "E-05 the session reports busy during a turn")
         session.interrupt()
+        expect(!session.isBusy, "E-05 and not once the turn is stopped")
         session.terminate()
-
-        expect(wasBusy, "E-05 the session reports busy during a turn")
-        expect(messages.contains { $0.lowercased().contains("still working") },
-               "E-05 a second message is refused with an explanation")
     }
 
     /// E-03 — the CLI dying mid-turn must surface and clear, so the pet

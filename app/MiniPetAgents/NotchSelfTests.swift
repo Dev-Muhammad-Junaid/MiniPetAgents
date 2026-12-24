@@ -107,6 +107,8 @@ enum NotchSelfTest {
         expect(c.model.stage == .expanded && c.model.mode == .chat, "opens straight into a chat")
         point(at: NSPoint(x: g.centreX - 390, y: g.screen.maxY - 200))
         expect(c.panel?.ignoresMouseEvents == true, "a click just outside the panel goes to the app behind it")
+        // It lands well within a second, or a little later on a busy Mac.
+        for _ in 0..<40 where c.model.flight != nil { wait(0.1) }
         expect(c.model.flight == nil, "the travelling pet has landed")
         c.dismiss()
         wait(0.9)

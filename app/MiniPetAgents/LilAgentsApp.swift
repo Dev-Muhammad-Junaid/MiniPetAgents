@@ -44,12 +44,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if CommandLine.arguments.contains("--self-test-edges") {
             NSApp.setActivationPolicy(.prohibited)
             let args = CommandLine.arguments
-            var provider = AgentProvider.codex
-            if let i = args.firstIndex(of: "--provider"), i + 1 < args.count,
-               let parsed = AgentProvider(rawValue: args[i + 1]) {
-                provider = parsed
-            }
-            EdgeSelfTest.run(provider: provider)
+            let named = args.firstIndex(of: "--provider").flatMap { $0 + 1 < args.count ? AgentProvider(rawValue: args[$0 + 1]) : nil }
+            EdgeSelfTest.run(provider: named)
         }
 
         if let i = CommandLine.arguments.firstIndex(of: "--snapshot-notch"), i + 1 < CommandLine.arguments.count {
