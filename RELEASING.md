@@ -1,10 +1,11 @@
 # Releasing
 
-The repo currently ships source only — people clone and build in Xcode. This
-is the checklist for putting out a downloadable build when you want one.
+Pushing a `v*` tag runs [`release.yml`](.github/workflows/release.yml). It
+builds one app for Apple silicon and Intel, packages a zip and a DMG with
+SHA-256 checksums, and leaves a **draft** GitHub release. Nothing is public
+until you publish that draft.
 
-Steps 2 and 3 need your Apple Developer credentials, so they can only be run by
-you.
+This is the checklist around it.
 
 ## 0. Check the providers still work
 
@@ -33,60 +34,60 @@ Non-zero exit from either means a provider would fail inside the app. Fix before
 tagging. A provider you are merely signed out of reports `auth` and does not
 fail the run.
 
+CI already runs `--self-test-features` on the pets that come with the app. Here
+it also covers the ones you installed.
+
 ## 1. Version
 
 Bump `MARKETING_VERSION` in `app/MiniPetAgents.xcodeproj/project.pbxproj`
-(currently `0.1`) and commit.
+(currently `0.1`) and commit. The tag has to match it: version `0.2.0` goes out
+as `v0.2.0`, and the workflow stops if the two differ.
 
-## 2. Build and sign
+## 2. Turn on signing (once)
 
-An ad-hoc signature is fine for local development but Gatekeeper will block it
-on anyone else's Mac. A distributable build needs a Developer ID:
+With no secrets set, the workflow ships an ad-hoc signed app. That is fine for
+local development, but Gatekeeper blocks it on anyone else's Mac until they
+allow it by hand. The draft's notes tell them how.
 
-```bash
-cd app
-xcodebuild -scheme MiniPetAgents -configuration Release \
-  -derivedDataPath build \
-  CODE_SIGN_IDENTITY="Developer ID Application: YOUR NAME (TEAMID)" \
-  CODE_SIGN_STYLE=Manual \
-  DEVELOPMENT_TEAM=YOURTEAMID
-```
+With an Apple Developer account, add these under **Settings → Secrets and
+variables → Actions** and every later release is signed and notarized:
 
-Do **not** commit the team ID back into the project file — a clone should keep
+| Secret | What it is |
+|---|---|
+| `MACOS_CERTIFICATE` | Your *Developer ID Application* certificate with its private key: export both from Keychain Access as a `.p12`, then `base64 -i certificate.p12 \| pbcopy` |
+| `MACOS_CERTIFICATE_PASSWORD` | The password you gave that export |
+| `APPLE_ID` | The email address of your developer account |
+| `APPLE_TEAM_ID` | Your 10-character team ID |
+| `APPLE_APP_PASSWORD` | An app-specific password, created at appleid.apple.com |
+
+The first two turn on signing and the last three notarization. If only part of
+a set is there, the run stops and names what is missing. After fixing a wrong
+secret, use **Re-run failed jobs**; the tag can stay as it is.
+
+Do **not** commit the team ID into the project file — a clone should keep
 building under "Sign to Run Locally" for everyone else.
 
-## 3. Notarize
-
-Requires an app-specific password stored in your keychain (create one at
-appleid.apple.com, then `xcrun notarytool store-credentials`):
+## 3. Tag
 
 ```bash
-APP="build/Build/Products/Release/Mini Pet Agents.app"
-ditto -c -k --keepParent "$APP" MiniPetAgents.zip
-xcrun notarytool submit MiniPetAgents.zip --keychain-profile "AC_PASSWORD" --wait
-xcrun stapler staple "$APP"
+git tag v0.2.0 && git push origin v0.2.0
 ```
 
-Then package it. A plain zip is fine; a DMG is nicer:
+GitHub sometimes has no Mac free. It then cancels the run after 15 minutes with
+"The job was not acquired by Runner". Re-run it from the Actions tab; the tag
+can stay as it is.
+
+## 4. Check the draft, then publish it
+
+Download the DMG from the draft in a browser, so macOS treats it like any other
+download, and install it on a Mac that hasn't run the app before. If the build
+was notarized, confirm that Gatekeeper agrees:
 
 ```bash
-hdiutil create -volname "Mini Pet Agents" -srcfolder "$APP" \
-  -ov -format UDZO MiniPetAgents-0.1.dmg
+spctl -a -vvv -t install "/Applications/Mini Pet Agents.app"     # expect: accepted, source=Notarized Developer ID
 ```
 
-Verify the result behaves like a download would:
-
-```bash
-spctl -a -vvv -t install "$APP"     # expect: accepted, source=Notarized Developer ID
-```
-
-## 4. Publish
-
-```bash
-git tag v0.1.0 && git push origin v0.1.0
-gh release create v0.1.0 MiniPetAgents-0.1.dmg \
-  --title "v0.1.0" --notes-file RELEASE_NOTES.md
-```
+Tidy up the generated notes and press **Publish release**.
 
 ## 5. Sparkle appcast
 

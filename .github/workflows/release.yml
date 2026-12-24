@@ -1,0 +1,249 @@
+name: Release
+
+# A v* tag builds the app, packages it and leaves a DRAFT release. Publishing
+# stays a person's decision. RELEASING.md has the checklist around this.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  package:
+    name: Build and package
+    # The same Mac and Xcode as ci.yml.
+    runs-on: xcode-27
+    # Mostly headroom for Apple's notary service, which can be slow.
+    timeout-minutes: 120
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+      APP: build/Build/Products/Release/Mini Pet Agents.app
+    outputs:
+      notarized: ${{ steps.signing.outputs.notarize }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: See which signing secrets exist
+        id: signing
+        # These hold "true" or "false". The secrets themselves only reach the
+        # steps that use them.
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE != '' }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD != '' }}
+          APPLE_ID: ${{ secrets.APPLE_ID != '' }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID != '' }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD != '' }}
+        run: |
+          # No secrets: skip. All of them: go. Some of them: stop, because
+          # that is a mistake and would otherwise ship an unsigned build.
+          check() {
+            local output=$1 missing=() name
+            shift
+            for name in "$@"; do
+              [ "${!name}" = true ] || missing+=("$name")
+            done
+            if [ ${#missing[@]} -eq $# ]; then
+              echo "$output: no secrets, skipping"
+            elif [ ${#missing[@]} -gt 0 ]; then
+              echo "::error::Only some of the secrets to $output are set. Missing: ${missing[*]}"
+              exit 1
+            else
+              echo "$output: yes"
+              echo "$output=true" >> "$GITHUB_OUTPUT"
+            fi
+          }
+          check sign MACOS_CERTIFICATE MACOS_CERTIFICATE_PASSWORD
+          check notarize APPLE_ID APPLE_TEAM_ID APPLE_APP_PASSWORD
+          if [ "$APPLE_ID" = true ] && [ "$MACOS_CERTIFICATE" != true ]; then
+            echo "::error::Apple only notarizes signed apps. Set MACOS_CERTIFICATE and MACOS_CERTIFICATE_PASSWORD too."
+            exit 1
+          fi
+
+      # Ad-hoc signed here in every case. The base entitlements would add
+      # get-task-allow, which is for debugging and which Apple won't notarize.
+      - name: Build for arm64 and x86_64
+        run: >-
+          xcodebuild
+          -project app/MiniPetAgents.xcodeproj
+          -scheme MiniPetAgents
+          -configuration Release
+          -destination "generic/platform=macOS"
+          -derivedDataPath build
+          ARCHS="arm64 x86_64"
+          ONLY_ACTIVE_ARCH=NO
+          CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO
+          build
+
+      - name: Check the version
+        id: version
+        run: |
+          version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist")
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag=${GITHUB_REF_NAME#v}
+            # v0.2.0-beta.1 is a tag for app version 0.2.0.
+            if [ "${tag%%-*}" != "$version" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME does not match app version $version. Set MARKETING_VERSION in project.pbxproj, commit, and tag that commit."
+              exit 1
+            fi
+            version=$tag
+          fi
+          echo "version=$version" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Sign with Developer ID
+        id: sign
+        if: steps.signing.outputs.sign == 'true'
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password=$(uuidgen)
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+
+          base64 --decode <<< "$MACOS_CERTIFICATE" > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" \
+            -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          # Lets codesign use the key without a password dialog.
+          security set-key-partition-list -S apple-tool:,apple: \
+            -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+
+          identity=$(security find-identity -p codesigning "$keychain" |
+            awk '/"Developer ID Application: / { id = $2 } END { print id }')
+          if [ -z "$identity" ]; then
+            echo "::error::MACOS_CERTIFICATE has no Developer ID Application certificate with its private key."
+            exit 1
+          fi
+          echo "identity=$identity" >> "$GITHUB_OUTPUT"
+
+          # Xcode signs Sparkle.framework but not the helpers inside it, so go
+          # from the inside out, the way Sparkle documents it:
+          # https://sparkle-project.org/documentation/sandboxing/#code-signing
+          sign() {
+            codesign --force --timestamp --options runtime --sign "$identity" "$@"
+          }
+          sparkle="$APP/Contents/Frameworks/Sparkle.framework"
+          sign "$sparkle/Versions/B/XPCServices/Installer.xpc"
+          sign --preserve-metadata=entitlements "$sparkle/Versions/B/XPCServices/Downloader.xpc"
+          sign "$sparkle/Versions/B/Autoupdate"
+          sign "$sparkle/Versions/B/Updater.app"
+          sign "$sparkle"
+          sign --entitlements app/MiniPetAgents/MiniPetAgents.entitlements "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+      - name: Notarize the app
+        if: steps.signing.outputs.notarize == 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/notarize.zip"
+          scripts/notarize.sh "$RUNNER_TEMP/notarize.zip"
+          xcrun stapler staple "$APP"
+
+      # After signing, because a signature can stop an app from launching. Runs
+      # both halves of the universal app, the Intel one under Rosetta.
+      - name: Self-test the app that ships
+        timeout-minutes: 5
+        run: |
+          # A clean Mac has no pets, and the sprite checks need some.
+          mkdir -p ~/.codex/pets
+          cp -R app/MiniPetAgents/StarterPets/. ~/.codex/pets/
+          for cpu in arm64 x86_64; do
+            arch "-$cpu" "$APP/Contents/MacOS/Mini Pet Agents" --self-test-features
+          done
+
+      - name: Package a zip and a DMG
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          IDENTITY: ${{ steps.sign.outputs.identity }}
+        run: |
+          mkdir dist
+          ditto -c -k --keepParent "$APP" "dist/MiniPetAgents-$VERSION.zip"
+
+          # The app next to a shortcut to /Applications, to drag it onto.
+          folder="$RUNNER_TEMP/Mini Pet Agents"
+          mkdir "$folder"
+          ditto "$APP" "$folder/Mini Pet Agents.app"
+          ln -s /Applications "$folder/Applications"
+          # On hosted runners hdiutil sometimes fails with "Resource busy", and
+          # trying again helps: https://github.com/actions/runner-images/issues/7522
+          for attempt in 1 2 3; do
+            hdiutil create -ov -volname "Mini Pet Agents" -srcfolder "$folder" \
+              -format UDZO "dist/MiniPetAgents-$VERSION.dmg" && break
+            [ "$attempt" -lt 3 ] || exit 1
+            sleep 10
+          done
+          if [ -n "$IDENTITY" ]; then
+            codesign --timestamp --sign "$IDENTITY" "dist/MiniPetAgents-$VERSION.dmg"
+          fi
+
+      - name: Notarize the DMG
+        if: steps.signing.outputs.notarize == 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          scripts/notarize.sh dist/*.dmg
+          xcrun stapler staple dist/*.dmg
+
+      - name: Write checksums
+        working-directory: dist
+        run: shasum -a 256 -- *.zip *.dmg | tee SHA256SUMS.txt
+
+      - name: Upload the packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: dist/
+          if-no-files-found: error
+
+  draft:
+    name: Draft the GitHub release
+    needs: package
+    # Always true for a tag. It keeps a trial run on a branch from drafting.
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download the packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: dist
+
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          NOTARIZED: ${{ needs.package.outputs.notarized }}
+        run: |
+          (cd dist && sha256sum --check SHA256SUMS.txt)
+
+          notes="Needs macOS 14 or later, on Apple silicon or Intel."
+          if [ "$NOTARIZED" != true ]; then
+            notes+=$'\n\n'"**This build is not notarized by Apple, so macOS blocks it the first time.** "
+            notes+="Try to open it once, then go to System Settings → Privacy & Security and choose **Open Anyway**."
+          fi
+
+          gh release create "$TAG" dist/* --draft --verify-tag \
+            --title "$TAG" --generate-notes --notes "$notes"
