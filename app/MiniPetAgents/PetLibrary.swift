@@ -92,10 +92,13 @@ final class PetLibrary {
 
     deinit { stopWatching() }
 
-    /// `~/.codex/pets/`, unless started with `-petsFolder <path>`, which lets
-    /// the app be tried or photographed with other pets than your own.
+    /// Set by starting with `-petsFolder <path>`, which lets the app be tried
+    /// or photographed with other pets than your own.
+    private static var otherFolder: String? { UserDefaults.standard.string(forKey: "petsFolder") }
+
+    /// `~/.codex/pets/`, unless started with another folder.
     static var rootURL: URL {
-        if let other = UserDefaults.standard.string(forKey: "petsFolder") { return URL(fileURLWithPath: other, isDirectory: true) }
+        if let otherFolder { return URL(fileURLWithPath: otherFolder, isDirectory: true) }
         let home = FileManager.default.homeDirectoryForCurrentUser
         return home.appendingPathComponent(".codex/pets", isDirectory: true)
     }
@@ -145,7 +148,8 @@ final class PetLibrary {
         }
         found.sort { $0.slug.localizedCaseInsensitiveCompare($1.slug) == .orderedAscending }
         pets = found
-        pruneOrphanedPreferences(validSlugs: Set(found.map { $0.slug }))
+        // With another folder your own pets are out of sight, not gone.
+        if Self.otherFolder == nil { pruneOrphanedPreferences(validSlugs: Set(found.map { $0.slug })) }
         NotificationCenter.default.post(name: Self.didChange, object: self)
     }
 
