@@ -84,6 +84,7 @@ private struct GeneralSettings: View {
     @State private var demo = NotchDemoData.isEnabled
     @State private var display = -1
     @State private var chatStyle = PopoverTheme.current.name
+    @State private var starters = Welcome.missing
 
     var body: some View {
         Form {
@@ -114,6 +115,17 @@ private struct GeneralSettings: View {
                     Text("Fill the notch with example work. Your own history is not touched.")
                 }
             } header: { Text("App") }
+
+            if !starters.isEmpty {
+                Section {
+                    LabeledContent {
+                        Button("Add") { Welcome.install(starters); starters = Welcome.missing }
+                    } label: {
+                        Text("Original pets")
+                        Text("Pip, Moss, Ember, Iris and Bolt, drawn for this app.")
+                    }
+                }
+            }
 
             Section {
                 Picker("Chat window", selection: $chatStyle) {

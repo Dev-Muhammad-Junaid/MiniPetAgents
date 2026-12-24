@@ -97,6 +97,9 @@ final class NotchModel {
         var size: CGFloat
     }
 
+    /// Shown once, under the pets, the first time the app is opened.
+    struct Greeting: Equatable { let title: String; let text: String; let hasAgents: Bool }
+
     struct Actions {
         /// Run a change with the panel's animation. The perch is where the
         /// front pet will stand afterwards.
@@ -116,6 +119,8 @@ final class NotchModel {
         var carouselMoved: () -> Void = {}
         var callHome: () -> Void = {}
         var petSettings: (String) -> Void = { _ in }
+        var agentSettings: () -> Void = {}
+        var addStarters: () -> Void = {}
         var draftChanged: () -> Void = {}
     }
 
@@ -142,6 +147,7 @@ final class NotchModel {
     var plan: PlanUsage?
     var isDemo = false
     var flight: Flight?
+    var greeting: Greeting?
     private var drafts: [String: String] = [:]
     @ObservationIgnored var actions = Actions()
 
@@ -204,7 +210,7 @@ final class NotchModel {
         guard !pets.isEmpty else { return Self.chromeHeight + 168 + bottom }
         switch mode {
         case .pets:
-            return Self.chromeHeight + Self.rosterHeight + (isPetOpen ? 12 + detailHeight : 0) + bottom
+            return Self.chromeHeight + Self.rosterHeight + (isPetOpen || greeting != nil ? 12 + detailHeight : 0) + bottom
         case .chat:
             return Self.chromeHeight + 360 + bottom
         case .activity:
@@ -224,6 +230,7 @@ final class NotchModel {
     }
 
     var detailHeight: CGFloat {
+        if greeting != nil, !isPetOpen { return 132 }
         guard let ask = frontAsk else { return 132 }
         switch ask.request.kind {
         case .tool:             return 158
@@ -264,6 +271,11 @@ final class NotchModel {
         guard newMode != mode else { return }
         modeChanges += 1
         actions.animate(perch(in: stage, newMode)) { self.mode = newMode }
+        actions.layoutChanged()
+    }
+
+    func endGreeting() {
+        actions.animate(perch) { self.greeting = nil }
         actions.layoutChanged()
     }
 

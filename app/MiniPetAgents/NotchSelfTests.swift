@@ -13,6 +13,7 @@ enum NotchSelfTest {
         section("notch window"); window(expect)
         section("menu"); menu(expect)
         section("words, plans and questions"); content(expect)
+        section("first launch"); welcome(expect)
     }
 
     private static func layout(_ expect: Expect) {
@@ -157,6 +158,17 @@ enum NotchSelfTest {
         let model = NotchModel(geometry: NotchSnapshots.notched)
         NotchDemoData.fill(model, front: nil)
         expect(ActivityStore.shared.records.count == before, "demo data never reaches your real history")
+    }
+
+    private static func welcome(_ expect: Expect) {
+        let all = Welcome.pairs(for: [.copilot, .claude, .cursor])
+        expect(all.map(\.provider) == [.claude, .cursor, .copilot] && all.map(\.slug) == ["pip", "moss", "ember"], "one pet for each agent found")
+        expect(Welcome.pairs(for: []).map(\.slug) == ["pip"], "one pet even with no agent installed")
+        expect(!Welcome.greeting(for: Welcome.pairs(for: []), found: []).hasAgents, "and it says an agent is missing")
+        for slug in Welcome.starters {
+            let rows = Welcome.folder.map { PetPack.rows(PetState.allCases, from: $0.appendingPathComponent(slug)) } ?? [:]
+            expect(rows.count == PetState.allCases.count, "\(slug) comes with the app and has every movement")
+        }
     }
 
     private static func wait(_ seconds: TimeInterval) {

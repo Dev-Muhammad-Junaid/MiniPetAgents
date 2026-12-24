@@ -1,0 +1,6 @@
+{
+  "description" : "Built for tests. Beeps when they pass.",
+  "displayName" : "Bolt",
+  "id" : "bolt",
+  "spritesheetPath" : "spritesheet.png"
+}

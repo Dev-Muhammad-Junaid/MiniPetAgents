@@ -201,12 +201,9 @@ final class PetAgentsController {
     // MARK: - Onboarding
 
     private func triggerOnboarding() {
-        // If no pets installed yet, prompt the gallery instead of a "hi" bubble.
-        if characters.isEmpty {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                PetGalleryWindowController.shared.show()
-            }
-            return
+        if PetLibrary.shared.pets.isEmpty {
+            UserDefaults.standard.set(true, forKey: Self.onboardingKey)
+            return Welcome.begin(on: notch)
         }
         guard let first = characters.first else { return }
         first.isOnboarding = true

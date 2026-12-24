@@ -271,7 +271,8 @@ struct EmptyRoster: View {
                 .font(.system(size: 13)).foregroundStyle(NotchTheme.muted)
             HStack(spacing: 8) {
                 if areAway { Button("Call them in") { model.actions.callHome() }.buttonStyle(PillButtonStyle(kind: .primary)) }
-                Button("Add a pet") { model.actions.addPet() }.buttonStyle(PillButtonStyle(kind: areAway ? .quiet : .primary))
+                else { Button("Meet the originals") { model.actions.addStarters() }.buttonStyle(PillButtonStyle(kind: .primary)) }
+                Button(areAway ? "Add a pet" : "Browse more pets") { model.actions.addPet() }.buttonStyle(PillButtonStyle())
             }
             .padding(.top, 10)
         }
@@ -319,6 +320,11 @@ struct PetsView: View {
                 .frame(height: model.detailHeight)
                 .notchCard()
                 .transition(.opacity.combined(with: .offset(y: -10)))
+            } else if let greeting = model.greeting {
+                GreetingCard(model: model, greeting: greeting)
+                    .frame(height: model.detailHeight)
+                    .notchCard()
+                    .transition(.opacity.combined(with: .offset(y: -10)))
             }
         }
     }
@@ -403,6 +409,33 @@ struct CarouselView: View {
         let i = min(Int(d), stops.count - 2)
         let t = CGFloat(min(d - Double(i), 1))
         return stops[i] + (stops[i + 1] - stops[i]) * t
+    }
+}
+
+/// The first thing anyone reads here. Two ways back are all there is to learn.
+struct GreetingCard: View {
+    let model: NotchModel
+    let greeting: NotchModel.Greeting
+
+    var body: some View {
+        HStack(spacing: 24) {
+            VStack(alignment: .leading, spacing: 7) {
+                Text(greeting.title).font(.system(size: 21, weight: .semibold)).tracking(-0.3).foregroundStyle(NotchTheme.ink)
+                Text(greeting.text).font(.system(size: 13)).foregroundStyle(NotchTheme.inkSoft)
+                Text(model.geometry.triggerZone == nil ? "Press \(HotKey.label) from anywhere to see them again."
+                     : "Rest the pointer on the notch for a second, or press \(HotKey.label), to see them again.")
+                    .font(.system(size: 13)).foregroundStyle(NotchTheme.muted)
+            }
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if greeting.hasAgents {
+                Button("Got it") { model.endGreeting() }.buttonStyle(PillButtonStyle(kind: .primary))
+            } else {
+                Button("See agents") { model.actions.agentSettings() }.buttonStyle(PillButtonStyle(kind: .primary))
+            }
+        }
+        .padding(.horizontal, 24)
+        .frame(maxHeight: .infinity)
     }
 }
 

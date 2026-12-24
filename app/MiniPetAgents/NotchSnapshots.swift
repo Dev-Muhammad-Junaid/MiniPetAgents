@@ -64,6 +64,9 @@ enum NotchSnapshots {
         shot("18-mid-swipe") { $0.move { $0.drag(points: -41, dt: 0.016) } }
         shot("19-chat-empty", front: 4) { $0.show(.chat) }
         shot("20-pet-failed", front: 3) { $0.openPet(true) }
+        shot("21-welcome") { m in
+            m.greeting = Welcome.greeting(for: Welcome.pairs(for: [.claude, .codex, .cursor]), found: [.claude, .codex, .cursor])
+        }
 
         for (i, page) in SettingsRoute.Page.allCases.enumerated() {
             let route = SettingsRoute()

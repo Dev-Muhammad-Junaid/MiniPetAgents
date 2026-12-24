@@ -549,6 +549,11 @@ final class NotchCommandCentre: NSObject {
             self?.dismiss()
             SettingsWindowController.shared.show(.pets, pet: slug)
         }
+        model.actions.agentSettings = { [weak self] in
+            self?.dismiss()
+            SettingsWindowController.shared.show(.agents)
+        }
+        model.actions.addStarters = { [weak self] in Welcome.install(Welcome.starters); self?.refresh() }
         model.actions.send = { [weak self] slug, text in
             guard let self else { return }
             if self.model.isDemo { NotchDemoData.sent(text); self.refresh() } else { PetConversation.of(slug).send(text) }

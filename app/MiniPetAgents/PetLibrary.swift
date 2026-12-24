@@ -92,8 +92,10 @@ final class PetLibrary {
 
     deinit { stopWatching() }
 
-    /// `~/.codex/pets/`
+    /// `~/.codex/pets/`, unless started with `-petsFolder <path>`, which lets
+    /// the app be tried or photographed with other pets than your own.
     static var rootURL: URL {
+        if let other = UserDefaults.standard.string(forKey: "petsFolder") { return URL(fileURLWithPath: other, isDirectory: true) }
         let home = FileManager.default.homeDirectoryForCurrentUser
         return home.appendingPathComponent(".codex/pets", isDirectory: true)
     }
