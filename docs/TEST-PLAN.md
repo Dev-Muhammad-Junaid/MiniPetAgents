@@ -2,17 +2,18 @@
 
 Everything the app does, and how to prove each part still works.
 
-Three levels, cheapest first:
+Cheapest first:
 
 | Level | Command | Covers |
 |---|---|---|
 | CLI contract | `./scripts/check-agents.py` | the arguments we pass are still accepted |
 | Session layer | `"…/Mini Pet Agents" --self-test-agents` | a real turn through the app's own session classes |
-| Feature logic | `"…/Mini Pet Agents" --self-test-features` | sprite packs, hit geometry, preferences, error matchers, damaged packs (131 checks) |
+| Feature logic | `"…/Mini Pet Agents" --self-test-features` | the notch, sessions, what each agent prints, sprite packs, preferences, damaged packs (262 checks) |
+| Outside sessions | `"…/Mini Pet Agents" --self-test-sessions` | two real Claude sessions with the plugin: one command allowed, one refused |
 | Edge cases | `"…/Mini Pet Agents" --self-test-edges` | killed CLI, busy guard, stale working dir, cleanup (10 checks) |
 | Manual | this document | anything that needs a window, a sprite in motion or a pointer |
 
-All four are automated and gate a release (`RELEASING.md` step 0).
+All five are automated and gate a release (`RELEASING.md` step 0).
 The manual cases below are the ones no script can reach — if you only have ten
 minutes, run the **smoke** set.
 
