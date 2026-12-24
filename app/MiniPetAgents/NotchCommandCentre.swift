@@ -556,7 +556,7 @@ final class NotchCommandCentre: NSObject {
         return controller?.characters.first { $0.petSlug == slug }?.isIdleForPopover ?? false
     }
 
-    private func announce(_ id: String, _ status: PetStatus, for seconds: TimeInterval) {
+    func announce(_ id: String, _ status: PetStatus, for seconds: TimeInterval) {
         guard stages.stage != .expanded, NotchSettings.opensForNews else { return }
         model.notice = .init(pet: id, status: status)
         stages.alert(until: now() + seconds)

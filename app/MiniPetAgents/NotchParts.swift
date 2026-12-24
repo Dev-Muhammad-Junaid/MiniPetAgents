@@ -122,7 +122,7 @@ struct TurnMeta: View {
                 Text(line(endedAt.timeIntervalSince(startedAt)))
             } else {
                 TimelineView(.periodic(from: startedAt, by: 1)) { context in
-                    Text(line(context.date.timeIntervalSince(startedAt)))
+                    Text(line(NotchMotion.clock(context.date).timeIntervalSince(startedAt)))
                 }
             }
         }

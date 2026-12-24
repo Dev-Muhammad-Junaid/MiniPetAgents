@@ -147,6 +147,11 @@ enum NotchMotion {
     /// How many times slower than life everything moves. Only the filmstrip
     /// changes it, to catch each step of a movement.
     static var slowdown = 1.0
+    /// Set while filming, so that clocks on screen run as slowly as the rest.
+    static var clockStart: Date?
+    static func clock(_ date: Date) -> Date {
+        clockStart.map { $0.addingTimeInterval(date.timeIntervalSince($0) / slowdown) } ?? date
+    }
     private static func paced(_ animation: Animation) -> Animation {
         slowdown == 1 ? animation : animation.speed(1 / slowdown)
     }

@@ -124,15 +124,7 @@ enum NotchSnapshots {
         activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "Measuring animation")
         let states: [PetState] = [.idle, .running, .waiting, .review, .failed, .runRight, .runLeft]
         PetLibrary.shared.pets.forEach { SpriteCache.shared.loadNow(slug: $0.slug, states: states) }
-        let away = (NSScreen.screens.map(\.frame.maxX).max() ?? 4_000) + 400
-        let g = NotchGeometry(screen: CGRect(x: away, y: 0, width: 1512, height: 982), safeTop: 32,
-                              left: CGRect(x: away, y: 950, width: 663.5, height: 32),
-                              right: CGRect(x: away + 848.5, y: 950, width: 663.5, height: 32), menuBar: 33)
-        let c = NotchCommandCentre(controller: nil, geometry: g)
-        // Somebody may be typing in another app while this runs.
-        c.takesKeyboard = false
-        c.pointerLocation = { NSPoint(x: g.centreX, y: g.screen.maxY - 10) }
-        centre = c
+        let c = offScreen()
         c.refresh()
         if let id = PetLibrary.shared.pets.first?.slug { c.model.bringToFront(id) }
         c.pointerMoved()
@@ -186,6 +178,20 @@ enum NotchSnapshots {
         DispatchQueue.main.asyncAfter(deadline: .now() + 75) { exit(1) }
     }
 
+    /// The real panel, past the edge of every display.
+    private static func offScreen() -> NotchCommandCentre {
+        let away = (NSScreen.screens.map(\.frame.maxX).max() ?? 4_000) + 400
+        let g = NotchGeometry(screen: CGRect(x: away, y: 0, width: 1512, height: 982), safeTop: 32,
+                              left: CGRect(x: away, y: 950, width: 663.5, height: 32),
+                              right: CGRect(x: away + 848.5, y: 950, width: 663.5, height: 32), menuBar: 33)
+        let c = NotchCommandCentre(controller: nil, geometry: g)
+        // Somebody may be typing in another app while this runs.
+        c.takesKeyboard = false
+        c.pointerLocation = { NSPoint(x: g.centreX, y: g.screen.maxY - 10) }
+        centre = c
+        return c
+    }
+
     /// Processor time used by the main thread, in milliseconds. Unlike the
     /// clock on the wall it does not grow when other apps keep the Mac busy.
     private static func spent() -> Double {
@@ -221,7 +227,7 @@ enum NotchSnapshots {
         return draw(window, scale: 2).map { save($0, to: url) } ?? false
     }
 
-    private static func draw(_ window: NSWindow, scale: CGFloat) -> CGImage? {
+    private static func draw(_ window: NSWindow, scale: CGFloat, moving: Bool = false) -> CGImage? {
         guard let view = window.contentView, let layer = view.layer else { return nil }
         let w = Int(view.bounds.width * scale), h = Int(view.bounds.height * scale)
         guard let canvas = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
@@ -232,6 +238,7 @@ enum NotchSnapshots {
             canvas.translateBy(x: 0, y: view.bounds.height)
             canvas.scaleBy(x: 1, y: -1)
         }
+        if moving { pose(layer) }
         layer.render(in: canvas)
         return canvas.makeImage()
     }
@@ -288,5 +295,127 @@ private struct SnapshotStage: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - Tour
+
+extension NotchSnapshots {
+    /// `--film-tour <folder> <part>` plays one of five parts of a visit to the
+    /// notch, slowed down so that no frame is missed. The parts can be filmed at
+    /// the same time. `scripts/make-demo-video.swift` joins them and draws the
+    /// pointer. Everything the pets do in it is sample data.
+    static func tour(into folder: URL, part: Int) {
+        let slow = 8.0, settle = 1.8
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "Filming")
+        PetLibrary.shared.pets.forEach { SpriteCache.shared.loadNow(slug: $0.slug, states: PetState.allCases) }
+        let c = offScreen(), m = c.model, notch = c.pointerLocation()
+        var isAway = false
+        c.pointerLocation = { isAway ? NSPoint(x: notch.x, y: notch.y - 800) : notch }
+
+        let typed = "Now write a short release note"
+        let answer = "Done. It covers the new checkout and both fixes, in plain words."
+        let start = [0, 8.2, 15.4, 22.2, 30.0][part - 1], end = [8.2, 15.4, 22.2, 30.0, 36.4][part - 1]
+        NotchDemoData.reset(at: Date(timeIntervalSinceNow: settle - start))
+        NotchDemoData.isTour = true
+        NotchDemoData.isCalm = part < 3
+        NotchDemoData.reply = nil
+        if part > 2 { NotchDemoData.answered() }
+        let wrote = NotchDemoData.Errand(status: .done, word: "Done", caption: "The release note is ready", from: 19.4, to: 21)
+        if part > 3 { NotchDemoData.sent(typed); NotchDemoData.reply = answer; NotchDemoData.errand = wrote }
+
+        var shop = SessionWatcher.Session(id: "shop", folder: NSHomeDirectory() + "/Projects/shop", host: .init(name: "Terminal", pid: 0), look: "iris")
+        shop.status = .working
+        shop.startedAt = Date(timeIntervalSinceNow: settle + 26 - start - 74)
+        shop.steps = [.init(tool: "Read", detail: "Cart.tsx"), .init(tool: "Edit", detail: "Cart.tsx"), .init(tool: "Bash", detail: "npm test")]
+        let guest = NotchModel.pet(from: shop)
+        if part == 5 { NotchDemoData.visitor = guest }
+        c.refresh()
+
+        func begin(with id: String, _ mode: NotchModel.Mode = .pets) {
+            c.open(mode: .pets)
+            m.bringToFront(id)
+            m.openPet(true)
+            m.show(mode)
+        }
+        var cues: [(TimeInterval, () -> Void)] = []
+        switch part {
+        case 1:
+            m.bringToFront("bolt")
+            cues = [(2.4, { c.pointerMoved() }), (4.6, { m.actions.expand() }), (6.2, { m.openPet(true) })]
+        case 2:
+            begin(with: "bolt")
+            cues = [(8.8, { m.step(1) }),
+                    (10.4, { NotchDemoData.isCalm = false; c.refresh(); m.actions.layoutChanged() }),
+                    (13.2, { if let ask = m.frontAsk { m.actions.decide(ask, .allow) } })]
+        case 3:
+            begin(with: "ember")
+            func now(_ e: NotchDemoData.Errand) { NotchDemoData.errand = e; c.refresh(); m.actions.layoutChanged() }
+            cues = [(15.5, { now(.init(status: .done, word: "Done", caption: "Pushed to main", from: -46, to: 15.5)) }),
+                    (16.1, { m.show(.chat) })]
+            for i in 1...typed.count { cues.append((17.2 + 1.7 * Double(i) / Double(typed.count), { m.draft = String(typed.prefix(i)) })) }
+            cues += [(19.4, { m.sendDraft(); now(.init(status: .working, word: "Scribbling", caption: "Writing the note", from: 19.4, to: nil)) }),
+                     (21.0, { NotchDemoData.reply = answer; now(wrote) })]
+        case 4:
+            begin(with: "ember", .chat)
+            cues = [(22.5, { m.show(.activity) }),
+                    (26.0, { NotchDemoData.visitor = guest; c.refresh(); m.show(.pets) }),
+                    (26.05, { if !m.isPetOpen { m.openPet(true) } }),
+                    (27.4, { m.select(id: guest.id) })]
+        default:
+            begin(with: guest.id)
+            cues = [(30.4, { isAway = true; c.dismiss(); c.pointerMoved() }),
+                    (32.2, { NotchDemoData.isFinished = true; c.refresh(); c.announce("bolt", .done, for: 3 * slow) })]
+        }
+
+        let desk = DispatchQueue(label: "film"), group = DispatchGroup()
+        let nothing = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()!
+        DispatchQueue.main.asyncAfter(deadline: .now() + settle) {
+            NotchMotion.slowdown = slow
+            NotchMotion.clockStart = Date()
+            let began = CACurrentMediaTime()
+            var count = 0
+            Timer.scheduledTimer(withTimeInterval: slow / 60, repeats: true) { timer in
+                let now = start + (CACurrentMediaTime() - began) / slow
+                guard now < end else {
+                    timer.invalidate()
+                    return group.notify(queue: .main) { print("part \(part): \(count) frames"); fflush(stdout); exit(0) }
+                }
+                while let cue = cues.first, cue.0 <= now { cues.removeFirst(); cue.1() }
+                if let layer = c.panel?.contentView?.layer, layer.speed == 1 {
+                    // Slow the sprites and rings too, without a jump.
+                    let t = CACurrentMediaTime()
+                    layer.timeOffset = layer.convertTime(t, from: nil)
+                    layer.beginTime = t
+                    layer.speed = Float(1 / slow)
+                }
+                let panel = c.panel.flatMap { $0.isVisible ? $0 : nil }
+                let image = panel.flatMap { draw($0, scale: 2, moving: true) } ?? nothing
+                let file = folder.appendingPathComponent(String(format: "%06d.png", Int(now * 1000)))
+                desk.async(group: group) { _ = save(image, to: file) }
+                count += 1
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 150) { exit(1) }
+    }
+
+    /// `render(in:)` draws what a layer is set to, not what an animation shows
+    /// at the moment. Sprites and rings are endless animations, so give those
+    /// layers the look they have right now.
+    private static func pose(_ layer: CALayer) {
+        for key in layer.animationKeys() ?? [] {
+            guard let loop = layer.animation(forKey: key), loop.repeatCount > 1_000, let now = layer.presentation() else { continue }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            switch (loop as? CAPropertyAnimation)?.keyPath {
+            case "contents": layer.contents = now.contents
+            case "opacity":  layer.opacity = now.opacity
+            default:         layer.transform = now.transform; layer.opacity = now.opacity
+            }
+            CATransaction.commit()
+        }
+        layer.sublayers?.forEach(pose)
     }
 }

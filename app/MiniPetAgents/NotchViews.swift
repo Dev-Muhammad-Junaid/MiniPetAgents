@@ -298,8 +298,8 @@ struct PetsView: View {
                             .lineLimit(1).truncationMode(.middle).frame(maxWidth: 320)
                         Capsule(style: .circular).fill(pet.status.color).frame(width: NotchTheme.heroRing, height: 3).padding(.top, 3)
                     }
-                    .id(pet.id)
-                    .transition(.opacity.animation(NotchMotion.fade(0.14)))
+                    // Changes the moment the next pet is nearer, like a picker.
+                    .transaction { $0.animation = nil }
                     .accessibilityHidden(true)
                 }
             }

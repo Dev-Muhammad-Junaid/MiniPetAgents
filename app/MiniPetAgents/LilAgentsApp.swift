@@ -40,6 +40,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.setActivationPolicy(.prohibited)
             FeatureSelfTest.run()
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--film-tour"), CommandLine.arguments.count > i + 2 {
+            return NotchSnapshots.tour(into: URL(fileURLWithPath: CommandLine.arguments[i + 1]), part: min(max(Int(CommandLine.arguments[i + 2]) ?? 1, 1), 5))
+        }
         if CommandLine.arguments.contains("--self-test-sessions") { exit(SessionSelfTest.runLive()) }
         if CommandLine.arguments.contains("--self-test-edges") {
             NSApp.setActivationPolicy(.prohibited)
