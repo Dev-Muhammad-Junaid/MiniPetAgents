@@ -1478,27 +1478,12 @@ class WalkerCharacter {
 
     // MARK: - Completion Sound
 
-    static var soundsEnabled = true
-    private static let completionSounds: [(name: String, ext: String)] = [
-        ("ping-aa", "mp3"), ("ping-bb", "mp3"), ("ping-cc", "mp3"),
-        ("ping-dd", "mp3"), ("ping-ee", "mp3"), ("ping-ff", "mp3"),
-        ("ping-gg", "mp3"), ("ping-hh", "mp3"), ("ping-jj", "m4a")
-    ]
-    private static var lastSoundIndex: Int = -1
-
-    func playCompletionSound() {
-        guard Self.soundsEnabled else { return }
-        var idx: Int
-        repeat {
-            idx = Int.random(in: 0..<Self.completionSounds.count)
-        } while idx == Self.lastSoundIndex && Self.completionSounds.count > 1
-        Self.lastSoundIndex = idx
-        let s = Self.completionSounds[idx]
-        if let url = Bundle.main.url(forResource: s.name, withExtension: s.ext, subdirectory: "Sounds"),
-           let sound = NSSound(contentsOf: url, byReference: true) {
-            sound.play()
-        }
+    static var soundsEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: "app.sounds") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "app.sounds") }
     }
+
+    func playCompletionSound() { Chime.play(.done) }
 
     // MARK: - Walking
 

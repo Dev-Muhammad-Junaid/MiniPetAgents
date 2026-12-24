@@ -28,12 +28,11 @@ final class PetAgentsController {
             spawn(pet: pet)
         }
 
-        startDisplayLink()
         setupDebugLine()
 
         let centre = NotchCommandCentre(controller: self)
         notch = centre
-        if let screen = activeScreen { centre.show(on: screen) }
+        centre.start()
 
         NotificationCenter.default.addObserver(forName: PetLibrary.layoutPreferencesDidChange,
                                                object: nil, queue: .main) { [weak self] _ in
@@ -71,6 +70,7 @@ final class PetAgentsController {
         if char.placement == .notch { char.window?.orderOut(nil) }
         characters.append(char)
         planners[char.petSlug] = BehaviorPlanner(pet: char)
+        updateTicking()
     }
 
     func despawn(slug: String) {
@@ -84,6 +84,40 @@ final class PetAgentsController {
         // Free the decoded sprite sheet — next spawn will reload from disk
         // (now PNG-cached after first decode).
         PetLibrary.shared.pet(slug: slug)?.releasePack()
+        updateTicking()
+    }
+
+    // MARK: - Moving house
+
+    /// Send a pet to the desktop, or bring it back to the notch.
+    func move(slug: String, to place: PlacementMode) {
+        guard let pet = PetLibrary.shared.pet(slug: slug) else { return }
+        pet.placement = place
+        pet.isSpawned = place != .notch
+        if place == .notch { despawn(slug: slug) }
+        else if characters.contains(where: { $0.petSlug == slug }) { refreshPet(slug: slug) }
+        else { spawn(pet: pet) }
+        notch?.refresh()
+    }
+
+    func callEveryoneHome() {
+        characters.map(\.petSlug).forEach { move(slug: $0, to: .notch) }
+    }
+
+    /// The pet's agent changed, so its old session and chat window are stale.
+    func providerChanged(slug: String) {
+        PetConversation.of(slug).reset()
+        guard let char = characters.first(where: { $0.petSlug == slug }) else { return }
+        char.providerOverride = PetLibrary.preferredProvider(for: slug)
+        char.popoverWindow?.orderOut(nil)
+        char.popoverWindow = nil
+        char.terminalView = nil
+    }
+
+    /// Choose the display the notch and the pets use. -1 means automatic.
+    func pin(_ index: Int) {
+        pinnedScreenIndex = index
+        notch?.screensChanged()
     }
 
     func refreshPet(slug: String) {
@@ -100,6 +134,7 @@ final class PetAgentsController {
         } else if char.window?.isVisible == false {
             char.window?.orderFrontRegardless()
         }
+        updateTicking()
     }
 
     /// Re-apply size after prefs change.
@@ -109,14 +144,19 @@ final class PetAgentsController {
         }
     }
 
+    /// A pet on the desktop talks from its own window, the rest from the notch.
     func openChat(slug: String) {
-        guard let char = characters.first(where: { $0.petSlug == slug }) else { return }
-        char.openPopover(multiWindow: false)
+        if let char = characters.first(where: { $0.petSlug == slug }), char.placement != .notch {
+            char.openPopover(multiWindow: false)
+        } else {
+            notch?.open(pet: slug, mode: .chat)
+        }
     }
 
-    /// Send a single prompt to every spawned pet (broadcast).
+    /// Ask every pet the same thing. With pets on the desktop, only those.
     func broadcast(message: String) {
-        for char in characters { char.conversation.send(message) }
+        let slugs = characters.isEmpty ? PetLibrary.shared.pets.map(\.slug) : characters.map(\.petSlug)
+        slugs.forEach { PetConversation.of($0).send(message) }
     }
 
     func notifyTurnComplete(_ char: WalkerCharacter?) {
@@ -207,10 +247,17 @@ final class PetAgentsController {
 
     // MARK: - Display Link / Tick
 
-    private func startDisplayLink() {
-        let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            self?.tick()
+    /// The tick moves pets around the desktop. With none out there it has
+    /// nothing to do sixty times a second, so it does not run.
+    private func updateTicking() {
+        let isNeeded = characters.contains { $0.placement != .notch }
+        guard isNeeded != (tickTimer != nil) else { return }
+        guard isNeeded else {
+            tickTimer?.invalidate()
+            tickTimer = nil
+            return
         }
+        let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(t, forMode: .common)
         tickTimer = t
     }
@@ -303,13 +350,6 @@ final class PetAgentsController {
 
         // (Pets pass through each other on the dock — no greet-on-collision,
         //  no sibling separation.)
-
-        // Keep the shelf in step with the pets, and drive its hover from the
-        // live pointer rather than tracking areas — tracking areas are tied to
-        // the view's geometry, so every size change churned them into a
-        // flicker loop.
-        notch?.updateHover(pointer: NSEvent.mouseLocation)
-        notch?.refresh()
 
         let sorted = activeChars.sorted { $0.positionProgress < $1.positionProgress }
         for (i, char) in sorted.enumerated() {

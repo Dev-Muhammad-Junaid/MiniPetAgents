@@ -18,8 +18,14 @@ struct SpriteView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> SpriteLayerView { SpriteLayerView() }
 
+    /// Whatever it is offered. Without this SwiftUI asks AppKit to work out an
+    /// intrinsic size, on every layout, for a view that has none.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: SpriteLayerView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: .zero)
+    }
+
     func updateNSView(_ view: SpriteLayerView, context: Context) {
-        view.show(slug: slug, state: state, playing: isPlaying)
+        view.show(slug: slug, state: state, playing: isPlaying && !context.environment.accessibilityReduceMotion)
     }
 }
 
@@ -60,12 +66,22 @@ final class SpriteLayerView: NSView {
 
     func show(slug: String, state: PetState, playing: Bool) {
         if let shown, shown == (slug, state, playing) { return }
-        shown = (slug, state, playing)
-        guard let strip = SpriteCache.shared.strip(slug: slug, state: state) else {
+        if shown?.slug != slug {
             sprite.removeAllAnimations()
             sprite.contents = nil
-            return
         }
+        shown = (slug, state, playing)
+        if let strip = SpriteCache.shared.strip(slug: slug, state: state) { return play(strip, playing) }
+        // Whatever the pet was doing stays on screen until the new row is
+        // ready, so it never blinks out between two actions.
+        SpriteCache.shared.request(slug: slug, state: state) { [weak self] in
+            guard let self, let shown = self.shown, shown == (slug, state, playing),
+                  let strip = SpriteCache.shared.strip(slug: slug, state: state) else { return }
+            self.play(strip, playing)
+        }
+    }
+
+    private func play(_ strip: SpriteCache.Strip, _ playing: Bool) {
         sprite.contents = strip.frames.first
         sprite.removeAnimation(forKey: "loop")
         guard playing, strip.frames.count > 1 else { return }
@@ -77,6 +93,9 @@ final class SpriteLayerView: NSView {
         loop.duration = strip.duration
         loop.repeatCount = .infinity
         loop.isRemovedOnCompletion = false
+        // Every copy of a pet reads the same clock, so when one view hands it
+        // to another the two are on the same frame.
+        loop.timeOffset = CACurrentMediaTime().truncatingRemainder(dividingBy: strip.duration)
         // Sprites change a few times a second. Saying so lets a ProMotion
         // display stay at a low refresh rate instead of running at 120 Hz.
         loop.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 30, preferred: 15)
@@ -84,7 +103,8 @@ final class SpriteLayerView: NSView {
     }
 }
 
-/// Decoded frames, kept only for the rows on screen.
+/// Decoded rows, shared by every view that shows the same pet. Used only on
+/// the main thread; the decoding itself happens elsewhere.
 final class SpriteCache {
     static let shared = SpriteCache()
 
@@ -94,27 +114,54 @@ final class SpriteCache {
     }
 
     private var strips: [String: Strip] = [:]
+    private var waiting: [String: [() -> Void]] = [:]
+    private let queue = DispatchQueue(label: "com.minipetagents.sprites", qos: .userInitiated)
 
-    func strip(slug: String, state: PetState) -> Strip? {
-        let key = "\(slug)/\(state.rawValue)"
-        if let hit = strips[key] { return hit }
-        guard let pack = PetLibrary.shared.pet(slug: slug)?.loadPack() else { return nil }
-        // Fall back to idle for a pack that leaves a row out.
-        let row = pack.frames[state].map { (state, $0) } ?? pack.frames[.idle].map { (.idle, $0) }
-        guard let (used, images) = row else { return nil }
-        let frames = images.compactMap { $0.cgImage(forProposedRect: nil, context: nil, hints: nil) }
-        guard !frames.isEmpty else { return nil }
-        let fps = max(1, pack.metadata.animations[used]?.fps ?? 8)
-        let strip = Strip(frames: frames, duration: Double(frames.count) / fps)
-        strips[key] = strip
-        return strip
+    private func key(_ slug: String, _ state: PetState) -> String { "\(slug)/\(state.rawValue)" }
+
+    func strip(slug: String, state: PetState) -> Strip? { strips[key(slug, state)] }
+
+    /// Decode a row in the background, then call back on the main thread.
+    func request(slug: String, state: PetState, _ done: @escaping () -> Void = {}) {
+        let k = key(slug, state)
+        guard strips[k] == nil else { return done() }
+        waiting[k, default: []].append(done)
+        guard waiting[k]?.count == 1, let folder = PetLibrary.shared.pet(slug: slug)?.folderURL else { return }
+        queue.async { [weak self] in
+            // A pack may leave a row out. Idle is the one every pack has.
+            let rows = PetPack.rows([state, .idle], from: folder)
+            let found = rows[state] ?? rows[.idle]
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let found {
+                    self.strips[k] = Strip(frames: found.frames, duration: Double(found.frames.count) / max(1, found.fps))
+                }
+                self.waiting.removeValue(forKey: k)?.forEach { $0() }
+            }
+        }
+    }
+
+    /// Have every pet's resting row ready before the shelf is first opened.
+    func prepare() {
+        PetLibrary.shared.pets.forEach { request(slug: $0.slug, state: .idle) }
+    }
+
+    /// Keep only the resting rows once the shelf is closed.
+    func trim() {
+        strips = strips.filter { $0.key.hasSuffix("/" + PetState.idle.rawValue) }
     }
 
     func forget(slug: String) {
         strips = strips.filter { !$0.key.hasPrefix(slug + "/") }
     }
 
-    func removeAll() { strips.removeAll() }
+    /// Decode now and wait for it, for snapshots and tests.
+    func loadNow(slug: String, states: [PetState]) {
+        guard let folder = PetLibrary.shared.pet(slug: slug)?.folderURL else { return }
+        for (state, row) in PetPack.rows(states, from: folder) {
+            strips[key(slug, state)] = Strip(frames: row.frames, duration: Double(row.frames.count) / max(1, row.fps))
+        }
+    }
 }
 
 // MARK: - The working ring
@@ -128,8 +175,14 @@ struct StatusRing: NSViewRepresentable {
 
     func makeNSView(context: Context) -> RingLayerView { RingLayerView() }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: RingLayerView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: .zero)
+    }
+
     func updateNSView(_ view: RingLayerView, context: Context) {
-        view.update(tint: tint, turning: isTurning, lineWidth: lineWidth)
+        // With Reduce Motion the arc stands still as a brighter ring instead.
+        let still = context.environment.accessibilityReduceMotion
+        view.update(tint: tint, turning: isTurning && !still, lineWidth: lineWidth, emphasis: isTurning && still)
     }
 }
 
@@ -169,10 +222,10 @@ final class RingLayerView: NSView {
         CATransaction.commit()
     }
 
-    func update(tint: NSColor, turning: Bool, lineWidth: CGFloat) {
+    func update(tint: NSColor, turning: Bool, lineWidth: CGFloat, emphasis: Bool = false) {
         quiet.lineWidth = lineWidth
         arc.lineWidth = lineWidth
-        quiet.strokeColor = tint.withAlphaComponent(0.18).cgColor
+        quiet.strokeColor = tint.withAlphaComponent(emphasis ? 0.7 : 0.18).cgColor
         arc.strokeColor = tint.cgColor
         // The design's arc covers 26% of the circle.
         arc.strokeStart = 0

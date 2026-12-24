@@ -130,15 +130,26 @@ enum PetStatus: String, CaseIterable, Codable {
 enum NotchMotion {
     /// Opening overshoots by a hair, so the shelf reads as one piece of
     /// material stretching.
-    static let open = Animation.spring(response: 0.42, dampingFraction: 0.78)
+    static var open: Animation { paced(.spring(response: 0.42, dampingFraction: 0.78)) }
     /// Closing never does: a shelf that bounces shut looks broken.
-    static let close = Animation.spring(response: 0.34, dampingFraction: 1)
+    static var close: Animation { paced(.spring(response: 0.34, dampingFraction: 1)) }
     /// Moving between modes, and between panel heights.
-    static let morph = Animation.spring(response: 0.38, dampingFraction: 0.86)
+    static var morph: Animation { paced(.spring(response: 0.38, dampingFraction: 0.86)) }
     /// Content arriving inside the shelf.
-    static let content = Animation.smooth(duration: 0.3)
+    static func arrive(after delay: TimeInterval) -> Animation { paced(.smooth(duration: 0.3).delay(delay)) }
+    /// Content leaving, always quicker than what replaces it.
+    static func fade(_ seconds: TimeInterval, after delay: TimeInterval = 0) -> Animation {
+        paced(.easeOut(duration: seconds).delay(delay))
+    }
     /// With Reduce Motion on nothing travels or stretches; it only fades.
-    static let reduced = Animation.easeOut(duration: 0.16)
+    static var reduced: Animation { fade(0.16) }
+
+    /// How many times slower than life everything moves. Only the filmstrip
+    /// changes it, to catch each step of a movement.
+    static var slowdown = 1.0
+    private static func paced(_ animation: Animation) -> Animation {
+        slowdown == 1 ? animation : animation.speed(1 / slowdown)
+    }
 
     static func pick(_ animation: Animation, reduceMotion: Bool) -> Animation {
         reduceMotion ? reduced : animation

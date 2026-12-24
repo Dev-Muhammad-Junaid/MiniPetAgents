@@ -1,418 +1,651 @@
 import AppKit
-import QuartzCore
+import SwiftUI
 
-/// The notch command centre: a shelf pinned under the top edge of the screen
-/// that holds every spawned pet, and expands on hover into a roster you can
-/// pick from.
+/// Owns the notch panel: when it is on screen, what the pointer, trackpad and
+/// keyboard do to it, and keeping its model in step with the pets.
 ///
-/// The illusion this rests on is that the shelf is the *same black as the
-/// physical notch* and bleeds off the top of the screen, so hardware and
-/// software read as one piece. Everything else follows from that: no border,
-/// no shadow, no vibrancy, and the only light in the composition is a pet's
-/// own glow.
-///
-/// Deliberately notch-**aware**, not notch-dependent. `safeAreaInsets.top` is
-/// non-zero only on notched Macs; everywhere else the shelf docks to the top
-/// edge at the same width and behaves identically. A feature that only exists
-/// on recent MacBook Pros would be invisible to most of the people who install
-/// this.
-final class NotchCommandCentre {
-
-    // MARK: Geometry
-
-    /// At rest the shelf must not be wider than the hardware notch, or it
-    /// eats menu-bar items either side of it — which it did at a fixed 420pt,
-    /// covering the Window menu. On a notched Mac it matches the cut-out, so
-    /// resting costs the user nothing; elsewhere it falls back to a narrow
-    /// strip that reads as a deliberate tab rather than a bar across the menu.
-    private static let restingFallbackWidth: CGFloat = 168
-    /// How much wider than the cut-out the peek runs — enough for the active
-    /// pet and the roster dots to sit on the visible strips either side.
-    /// Peek stays narrow: it only has to show who is active and how many
-    /// others there are, and every extra point is menu bar it covers.
-    private static let peekPadding: CGFloat = 150
-    private static let restingHeight: CGFloat = 36
-    private static let expandedWidth: CGFloat = 620
-    /// Activity needs room for several rows; Pets does not. Height follows the
-    /// mode so neither one is padded out to fit the other.
-    private static func expandedHeight(for mode: NotchShelfView.Mode,
-                                       focused: Bool = false) -> CGFloat {
-        switch mode {
-        case .activity: return 326
-        case .chat:     return 300
-        // Selection only needs the roster; opening a pet adds its detail card.
-        case .pets:     return focused ? 308 : 214
-        }
-    }
-    /// Hover has to be deliberate — without a delay the shelf flickers open
-    /// every time the pointer crosses the top of the screen on its way
-    /// somewhere else.
-    /// A full second before the shelf reacts. It sits over the menu bar, so
-    /// anything shorter means reaching for Window or Help opens a panel on top
-    /// of the menu you were aiming at — it stopped being a polish question and
-    /// started costing the user clicks.
-    private static let hoverIntent: TimeInterval = 1.0
-    /// Grace period before collapsing — the fix for "it flickers and I can't
-    /// do anything with it".
-    private static let hoverExitGrace: TimeInterval = 0.45
-    /// How far outside the drawn shelf still counts as hovering it.
-    private static let hoverSlop: CGFloat = 10
-    private static let cornerRadius: CGFloat = 26
-
-    /// Three stages, escalating with intent.
-    ///
-    /// `collapsed` is the whole UI when you are not using it: notch width, a
-    /// single dot in the active pet's status colour. It costs no menu-bar
-    /// space and still tells you at a glance whether anything is working.
-    /// `peek` widens the shelf on hover to show who. `expanded` is a click,
-    /// because opening a panel over someone's menu bar should be deliberate.
-    enum Stage { case collapsed, peek, expanded }
-
-    private(set) var stage: Stage = .collapsed
-    var isExpanded: Bool { stage == .expanded }
+/// While the shelf is closed its window is not on screen at all. Nothing is
+/// drawn, nothing ticks, and there is nothing over the menu bar to swallow a
+/// click. The only thing left running is a pointer monitor that compares one
+/// rectangle when the mouse moves.
+final class NotchCommandCentre: NSObject {
     private weak var controller: PetAgentsController?
-    private var window: NSWindow?
-    private var hostView: NotchShelfView?
-    private var hoverTimer: Timer?
-    private var pointerIsInside = false
+    let model: NotchModel
+    private(set) var stages = NotchStages()
+    private(set) var panel: NotchPanel?
+    /// Off for tests, which must never take the keyboard from the app in use.
+    var takesKeyboard = true
+    private var deadline: Timer?
+    private var monitors: [Any] = []
+    private var observers: [NSObjectProtocol] = []
+    private var refreshWork: DispatchWorkItem?
+    private var lastStatus: [String: PetStatus] = [:]
 
-    private var feedObserver: NSObjectProtocol?
+    // Trackpad
+    private var link: CADisplayLink?
+    /// Stands in for the display link when the window is on no display, as it
+    /// is in the filmstrip.
+    private var metronome: Timer?
+    private var isSwiping = false
+    private var lastSwipeAt: TimeInterval = 0
+    private var wheelTravel: CGFloat = 0
 
-    init(controller: PetAgentsController) {
+    private static let frontKey = "notch.frontPet"
+    /// Room round the largest shelf for its ears.
+    private static let margin: CGFloat = 24
+    private static let tallest: CGFloat = 560
+
+    /// `geometry` is only given by tests and snapshots, which run beyond the
+    /// edge of the display.
+    init(controller: PetAgentsController?, geometry: NotchGeometry? = nil) {
         self.controller = controller
-        feedObserver = NotificationCenter.default.addObserver(
-            forName: ActivityStore.didChange, object: nil, queue: .main) { [weak self] _ in
-                self?.refresh()
-            }
+        model = NotchModel(geometry: geometry ?? NotchGeometry(Self.preferredScreen(pinned: controller?.pinnedScreenIndex ?? -1)))
+        super.init()
+        wireActions()
     }
 
-    /// Height of the hardware notch, or 0 on a screen without one.
-    static func notchHeight(for screen: NSScreen) -> CGFloat {
-        screen.safeAreaInsets.top
-    }
+    deinit { stop() }
 
-    /// Width of the physical notch cut-out, or 0 when there isn't one.
-    /// `auxiliaryTopLeftArea` is the usable strip left of the cut-out, so the
-    /// cut-out is whatever sits between the two auxiliary areas.
-    static func notchWidth(for screen: NSScreen) -> CGFloat {
-        guard let left = screen.auxiliaryTopLeftArea,
-              let right = screen.auxiliaryTopRightArea else { return 0 }
-        return max(0, right.minX - left.maxX)
-    }
+    // MARK: - Starting
 
-    /// Resting width: the hardware cut-out where there is one, so the shelf
-    /// costs the user no menu-bar space at all.
-    /// True while the shelf is small enough that it is sharing the menu bar
-    /// and should stay out of the way.
-    var isPassive: Bool { stage == .collapsed }
+    func start() {
+        guard monitors.isEmpty else { return }
+        // Moves over other apps arrive through the global monitor, moves over
+        // our own windows through the local one. Watching the pointer needs no
+        // permission; only watching other apps' keys does.
+        let moves: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
+        monitors = [
+            NSEvent.addGlobalMonitorForEvents(matching: moves) { [weak self] _ in self?.pointerMoved() },
+            NSEvent.addLocalMonitorForEvents(matching: moves) { [weak self] e in self?.pointerMoved(); return e },
+            NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+                self?.clickedElsewhere()
+            },
+            NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] e in
+                self?.scrolled(e) == true ? nil : e
+            },
+            NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+                self?.pressed(e) == true ? nil : e
+            },
+        ].compactMap { $0 }
 
-    /// The physical notch, in the shelf window's own coordinates.
-    ///
-    /// This region is not a display area: nothing drawn inside it is rendered.
-    /// Anything the user needs to see has to sit on the strips either side,
-    /// which is why centred content in the peek state was invisible — it was
-    /// behind the hardware.
-    static func cutoutInWindow(screen: NSScreen, window: NSRect) -> NSRect? {
-        guard let left = screen.auxiliaryTopLeftArea,
-              let right = screen.auxiliaryTopRightArea,
-              right.minX > left.maxX else { return nil }
-        return NSRect(x: left.maxX - window.minX,
-                      y: window.height - screen.safeAreaInsets.top,
-                      width: right.minX - left.maxX,
-                      height: screen.safeAreaInsets.top)
-    }
-
-    /// Collapsed width: the cut-out plus a strip either side.
-    ///
-    /// Exactly the cut-out would be invisible — that region is not a display
-    /// area, so nothing drawn in it renders. 38pt each side gives the pet and
-    /// its status dots somewhere to actually appear while still costing almost
-    /// no menu-bar space.
-    private static let collapsedStrip: CGFloat = 38
-
-    private static func restingWidth(on screen: NSScreen) -> CGFloat {
-        let notch = notchWidth(for: screen)
-        return notch > 0 ? notch + collapsedStrip * 2 : restingFallbackWidth
-    }
-
-    /// The window never changes size. Resizing it on hover was the flicker:
-    /// growing moved the window's edge past the pointer, which fired exit,
-    /// which collapsed it, which fired enter again — several times a second.
-    /// The window is now fixed at its largest and fully transparent outside
-    /// the drawn shelf; only the drawing changes between stages.
-    private func windowFrame(on screen: NSScreen) -> NSRect {
-        let w = Self.expandedWidth
-        let h = Self.expandedHeight(for: .activity)
-        return NSRect(x: screen.frame.midX - w / 2,
-                      y: screen.frame.maxY - h, width: w, height: h)
-    }
-
-    /// Size of the drawn shelf for a stage, in window coordinates.
-    func shelfSize(on screen: NSScreen, stage: Stage) -> NSSize {
-        let frame = self.frame(on: screen, stage: stage)
-        return frame.size
-    }
-
-    private func frame(on screen: NSScreen, stage: Stage) -> NSRect {
-        let notchH = Self.notchHeight(for: screen)
-        let base = Self.restingWidth(on: screen)
-        let w: CGFloat
-        let h: CGFloat
-        switch stage {
-        case .collapsed:
-            w = base
-            h = max(Self.restingHeight, notchH)
-        case .peek:
-            w = base + Self.peekPadding
-            h = max(Self.restingHeight, notchH)
-        case .expanded:
-            w = Self.expandedWidth
-            h = Self.expandedHeight(for: hostView?.mode ?? .pets,
-                                    focused: hostView?.petFocused ?? false)
+        let centre = NotificationCenter.default
+        func watch(_ name: Notification.Name, _ body: @escaping (Notification) -> Void) {
+            observers.append(centre.addObserver(forName: name, object: nil, queue: .main, using: body))
         }
-        // Pinned to the very top of the full frame, not visibleFrame: the
-        // shelf must run under the menu bar to meet the notch.
-        return NSRect(x: screen.frame.midX - w / 2,
-                      y: screen.frame.maxY - h,
-                      width: w, height: h)
-    }
-
-    // MARK: Lifecycle
-
-    func show(on screen: NSScreen) {
-        if window == nil { build(on: screen) }
-        guard let window = window else { return }
-        window.setFrame(windowFrame(on: screen), display: true)
-        hostView?.cutout = Self.cutoutInWindow(screen: screen, window: window.frame)
-        hostView?.setStage(stage, shelf: shelfSize(on: screen, stage: stage))
-        window.orderFrontRegardless()
+        watch(PetConversation.didChange) { [weak self] note in
+            if let talk = note.object as? PetConversation { self?.noticed(talk) }
+            self?.setNeedsRefresh()
+        }
+        watch(ActivityStore.didChange) { [weak self] _ in self?.setNeedsRefresh() }
+        watch(PlanMeter.didChange) { [weak self] _ in self?.setNeedsRefresh() }
+        watch(PetLibrary.didChange) { [weak self] _ in
+            SpriteCache.shared.prepare()
+            self?.setNeedsRefresh()
+        }
+        watch(NSApplication.didChangeScreenParametersNotification) { [weak self] _ in self?.screensChanged() }
+        watch(NotchSettings.didChange) { [weak self] _ in self?.settingsChanged() }
+        settingsChanged()
+        SpriteCache.shared.prepare()
         refresh()
     }
 
-    func hide() {
-        window?.orderOut(nil)
+    private lazy var hotKey = HotKey { [weak self] in self?.toggle() }
+
+    private func settingsChanged() {
+        stages.timing.openDelay = NotchSettings.hoverDelay
+        if NotchSettings.usesShortcut { hotKey.enable() } else { hotKey.disable() }
     }
 
-    private func build(on screen: NSScreen) {
-        let win = NSWindow(contentRect: windowFrame(on: screen),
-                           styleMask: .borderless, backing: .buffered, defer: false)
-        win.isOpaque = false
-        win.backgroundColor = .clear
-        win.hasShadow = false
-        // Above the menu bar, so the shelf can meet the notch rather than
-        // being clipped under it.
-        win.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 1)
-        win.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
-        // Starts collapsed, so starts inert.
-        win.ignoresMouseEvents = true
-
-        let view = NotchShelfView(frame: NSRect(origin: .zero, size: win.frame.size))
-        view.onModeChanged = { [weak self] _ in
-            self?.hostView?.setPetFocused(false)
-            self?.resizeForMode()
-        }
-        view.onFocusChanged = { [weak self] _ in self?.resizeForMode() }
-        // A click is what opens the panel. Hover only ever peeks.
-        view.onOpenPet = { [weak self] slug in
-            // Clicking the pet that is already at the front opens its
-            // conversation in place, rather than dropping the user into a
-            // separate window — the shelf is the surface now.
-            self?.hostView?.setMode(.chat)
-            self?.controller?.characters.first { $0.petSlug == slug }.map { _ in }
-        }
-        view.onQuit = { NSApp.terminate(nil) }
-        view.onOpenRow = { [weak self] slug in
-            // Jump the carousel to that pet and open its thread, so the feed
-            // is a way in rather than a dead end.
-            guard let self = self, let view = self.hostView else { return }
-            if let i = view.entries.firstIndex(where: { $0.slug == slug }) { view.select(i) }
-            view.setMode(.chat)
-        }
-        view.onActivate = { [weak self] in
-            guard let self = self else { return }
-            if self.stage != .expanded { self.setStage(.expanded) }
-        }
-        win.contentView = view
-
-        window = win
-        hostView = view
+    func stop() {
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors = []
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        deadline?.invalidate()
+        link?.invalidate()
+        link = nil
+        metronome?.invalidate()
+        metronome = nil
+        panel?.orderOut(nil)
     }
 
-    // MARK: Hover
-
-    /// Called from the controller tick with the live pointer position, rather
-    /// than from tracking areas. Tracking areas are tied to the view's
-    /// geometry, so every size change churned them; polling a rectangle is
-    /// immune to that and is free — the tick already runs at 60Hz.
-    func updateHover(pointer: NSPoint) {
-        guard let window = window, window.isVisible else { return }
-        let shelf = hoverZone()
-        // Generous margin: leaving by a pixel while reaching for a row
-        // shouldn't dismiss the panel.
-        let inside = shelf.insetBy(dx: -Self.hoverSlop, dy: -Self.hoverSlop).contains(pointer)
-        guard inside != pointerIsInside else { return }
-        pointerIsInside = inside
-        hoverTimer?.invalidate()
-
-        if inside {
-            guard stage == .collapsed else { return }
-            hoverTimer = Timer.scheduledTimer(withTimeInterval: Self.hoverIntent, repeats: false) { [weak self] _ in
-                guard let self = self, self.pointerIsInside else { return }
-                self.setStage(.peek)
-            }
-        } else {
-            // Hysteresis on the way out, so a wobble near the edge doesn't
-            // collapse a panel the user is still reading.
-            hoverTimer = Timer.scheduledTimer(withTimeInterval: Self.hoverExitGrace, repeats: false) { [weak self] _ in
-                guard let self = self, !self.pointerIsInside else { return }
-                self.setStage(.collapsed)
-            }
-        }
+    /// The display with a camera housing, if there is one: that is where the
+    /// shelf belongs. Otherwise the display with the menu bar.
+    static func preferredScreen(pinned: Int) -> NSScreen {
+        let all = NSScreen.screens
+        if all.indices.contains(pinned) { return all[pinned] }
+        return all.first { $0.safeAreaInsets.top > 0 } ?? all.first ?? NSScreen.main ?? NSScreen()
     }
 
-    /// The hover zone, in screen coordinates.
-    ///
-    /// Deliberately a FIXED rectangle — the peek footprint — rather than the
-    /// shelf that is actually drawn. Testing against the drawn shelf meant the
-    /// zone shrank underneath the pointer while the collapse animated, which
-    /// flipped hover off, which collapsed it further: the flicker. A constant
-    /// zone cannot do that. Once expanded the zone grows to the open panel so
-    /// you can move around inside it.
-    private func hoverZone() -> NSRect {
-        guard let window = window, let screen = window.screen ?? NSScreen.main else { return .zero }
-        let size = stage == .expanded
-            ? shelfSize(on: screen, stage: .expanded)
-            : shelfSize(on: screen, stage: .peek)
-        return NSRect(x: screen.frame.midX - size.width / 2,
-                      y: screen.frame.maxY - size.height,
+    func screensChanged() {
+        let geometry = NotchGeometry(Self.preferredScreen(pinned: controller?.pinnedScreenIndex ?? -1))
+        guard geometry != model.geometry else { return }
+        // A panel laid out for the old display would be in the wrong place.
+        stages.dismiss()
+        apply(animated: false)
+        model.geometry = geometry
+        panel?.setFrame(frame(for: geometry), display: false)
+    }
+
+    private func frame(for g: NotchGeometry) -> NSRect {
+        let size = CGSize(width: min(NotchGeometry.expandedWidth + Self.margin * 2, g.screen.width),
+                          height: min(Self.tallest, g.screen.height * 0.75) + g.topInset)
+        return NSRect(x: (g.centreX - size.width / 2).rounded(), y: g.screen.maxY - size.height,
                       width: size.width, height: size.height)
     }
 
-    func setStage(_ newStage: Stage) {
-        guard newStage != stage, let window = window,
-              let screen = window.screen ?? NSScreen.main else { return }
-        stage = newStage
-        // Collapsed, the window must not exist as far as the pointer is
-        // concerned. hitTest alone was not enough — a transparent window over
-        // the top of the screen was still intercepting clicks meant for the
-        // browser tabs underneath. Hover is polled from the tick, so ignoring
-        // mouse events costs nothing.
-        window.ignoresMouseEvents = (newStage == .collapsed)
-        let shelf = shelfSize(on: screen, stage: newStage)
-
-        // Spring, not a duration curve. Opening overshoots slightly so the
-        // shelf reads as one piece of material stretching; closing does not,
-        // because a shelf that bounces shut looks like a bug.
-        _ = window
-        hostView?.setStage(newStage, shelf: shelf)
-        refresh()
+    private func makePanel() -> NotchPanel {
+        let made = NotchPanel(contentRect: frame(for: model.geometry))
+        let host = NotchHostingView(rootView: NotchRootView(model: model))
+        host.sizingOptions = []
+        host.safeAreaRegions = []
+        made.contentView = host
+        made.takesKeyboard = takesKeyboard
+        made.onResignKey = { [weak self] in self?.updateHold() }
+        panel = made
+        return made
     }
 
-    /// A mode change can change the shelf's height; animate it the same way
-    /// the open does, so the two never look like different mechanisms.
-    private func resizeForMode() {
-        guard isExpanded, let window = window,
-              let screen = window.screen ?? NSScreen.main else { return }
-        _ = window
-        hostView?.setStage(.expanded, shelf: shelfSize(on: screen, stage: .expanded))
+    // MARK: - Opening and closing
+
+    /// Open the full panel, for the shortcut, the menu, or a click elsewhere
+    /// in the app that leads here.
+    func open(pet slug: String? = nil, mode: NotchModel.Mode? = nil, showPet: Bool = false) {
         refresh()
+        if let slug { model.bringToFront(slug); rememberFront() }
+        if let mode { model.show(mode) }
+        if showPet { model.openPet(true) }
+        stages.expand()
+        apply()
     }
 
-    // MARK: Content
+    func toggle() {
+        if stages.stage == .expanded { dismiss() } else { open() }
+    }
 
-    /// Push the current roster into the shelf. Cheap enough to call per tick.
-    func refresh() {
-        guard let view = hostView else { return }
+    func dismiss() {
+        stages.dismiss()
+        apply()
+    }
 
-        // Demo mode short-circuits before touching the live roster or the
-        // activity store, so nothing seeded can leak into real state.
-        if NotchDemoData.isEnabled {
-            view.update(entries: NotchDemoData.entries())
-            view.update(rows: NotchDemoData.rows(), summary: NotchDemoData.summary)
-            view.update(word: NotchDemoData.word, caption: NotchDemoData.caption,
-                        subtitle: NotchDemoData.subtitle)
-            view.update(chat: NotchDemoData.chat())
+    private func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    /// Bring the panel into line with `stages`, and set the one timer for
+    /// whatever is due next.
+    private func apply(animated: Bool = true) {
+        let old = model.stage, new = stages.stage
+        if new != old {
+            if old == .hidden { appear() }
+            if old == .expanded { leftPanel() }
+            if new == .hidden { giveBackKeyboard() }
+            depart(for: model.perch(in: new, model.mode))
+            let flight = model.flight?.id
+            let motion = new == .hidden || (new == .resting && old == .expanded) ? NotchMotion.close : NotchMotion.open
+            let change = { self.model.stage = new }
+            if animated {
+                withAnimation(NotchMotion.pick(motion, reduceMotion: Self.reduceMotion)) { change() } completion: { [weak self] in
+                    self?.land(flight)
+                    self?.settled()
+                }
+            } else {
+                change()
+                settled()
+            }
+            if new == .expanded, takesKeyboard { panel?.makeKey() }
+        }
+        updateMouse()
+        schedule()
+    }
+
+    private var flights = 0
+
+    /// Lift the front pet off its perch so it can run to the next one, with the
+    /// run frames every sheet has. Call just before the change that moves it:
+    /// it has to be drawn at the old spot to be seen leaving it.
+    private func depart(for next: NotchModel.Perch?) {
+        guard !Self.reduceMotion, panel?.isVisible == true, let here = model.perch, let next, next != here,
+              let pet = model.front?.id else { return }
+        flights += 1
+        model.flight = .init(id: flights, pet: pet, state: next.x > here.x ? .runRight : .runLeft)
+        panel?.contentView?.layoutSubtreeIfNeeded()
+    }
+
+    private func land(_ id: Int?) {
+        if let id, model.flight?.id == id { model.flight = nil }
+    }
+
+    /// A change of what the open panel shows.
+    private func animate(to perch: NotchModel.Perch?, _ change: @escaping () -> Void) {
+        guard model.stage == .expanded, panel?.isVisible == true else { return change() }
+        depart(for: perch)
+        let flight = model.flight?.id
+        withAnimation(NotchMotion.pick(NotchMotion.morph, reduceMotion: Self.reduceMotion), change) { [weak self] in
+            self?.land(flight)
+        }
+    }
+
+    private static var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+    private func appear() {
+        let panel = panel ?? makePanel()
+        refresh()
+        if let pet = model.spokesPet {
+            // What this pet may need in the next second.
+            for state in [pet.status.sprite, .runRight, .runLeft] { SpriteCache.shared.request(slug: pet.id, state: state) }
+        }
+        panel.setFrame(frame(for: model.geometry), display: true)
+        panel.orderFrontRegardless()
+        // Draw the closed shelf before it starts to move, so the first frame
+        // on screen is the notch and not a panel part-way open.
+        panel.contentView?.layoutSubtreeIfNeeded()
+        panel.displayIfNeeded()
+    }
+
+    private func settled() {
+        guard stages.stage == .hidden, model.stage == .hidden else { return }
+        panel?.orderOut(nil)
+        SpriteCache.shared.trim()
+        if model.notice != nil { model.notice = nil }
+    }
+
+    /// Closing takes a third of a second to draw. Anyone who presses Escape and
+    /// starts typing in their editor should not lose those first letters.
+    private func giveBackKeyboard() {
+        guard let panel, panel.isKeyWindow else { return }
+        panel.orderOut(nil)
+        panel.orderFrontRegardless()
+    }
+
+    /// Seen is seen: once the panel closes, a finished pet goes back to ready.
+    private func leftPanel() {
+        guard !model.isDemo, let id = model.front?.id else { return }
+        PetConversation.of(id).acknowledge()
+    }
+
+    private func schedule() {
+        deadline?.invalidate()
+        deadline = nil
+        guard let due = stages.nextDeadline else { return }
+        let timer = Timer(timeInterval: max(0.01, due - now()), repeats: false) { [weak self] _ in
+            guard let self else { return }
+            self.stages.advance(to: self.now())
+            self.apply()
+        }
+        timer.tolerance = 0.03
+        RunLoop.main.add(timer, forMode: .common)
+        deadline = timer
+    }
+
+    // MARK: - Pointer
+
+    private func pointerMoved() {
+        pointer(at: NSEvent.mouseLocation)
+    }
+
+    /// Split from the event so tests can pass a point without moving anyone's
+    /// mouse.
+    func pointer(at point: NSPoint) {
+        let g = model.geometry
+        let zone = stages.stage == .hidden ? g.triggerZone : g.holdZone(for: model.shelfSize)
+        let inside = zone?.contains(point) ?? false
+        updateMouse(point)
+        guard inside != stages.pointerInside else { return }
+        stages.pointer(inside: inside, at: now())
+        apply()
+    }
+
+    /// Clicks reach the shelf only where the shelf is drawn. The window itself
+    /// is larger, and a transparent window still takes clicks, which is what
+    /// used to block browser tabs under the notch.
+    private func updateMouse(_ point: NSPoint = NSEvent.mouseLocation) {
+        guard let panel else { return }
+        let g = model.geometry
+        let takes = stages.stage != .hidden && g.rect(for: model.shelfSize).contains(point)
+        if panel.ignoresMouseEvents == takes { panel.ignoresMouseEvents = !takes }
+    }
+
+    private func clickedElsewhere() {
+        guard stages.stage == .expanded else { return }
+        dismiss()
+    }
+
+    /// Someone part-way through a message has every reason to push the pointer
+    /// aside, so an unsent draft keeps the panel open.
+    private func updateHold() {
+        let typing = model.mode == .chat && !model.draft.isEmpty && panel?.isKeyWindow == true
+        guard typing != stages.isHeld else { return }
+        stages.isHeld = typing
+        if !typing, !stages.pointerInside {
+            // Letting go counts as leaving now, not whenever the pointer left.
+            stages.pointer(inside: true, at: now())
+            stages.pointer(inside: false, at: now())
+        }
+        schedule()
+    }
+
+    // MARK: - Trackpad
+
+    /// Returns true if the event was used.
+    private func scrolled(_ e: NSEvent) -> Bool {
+        guard e.window === panel, stages.stage == .expanded, model.mode == .pets, model.pets.count > 1 else { return false }
+        // The coasting macOS adds after your fingers lift. The row works out
+        // where to land by itself, so using this as well would count it twice.
+        guard e.momentumPhase.isEmpty else { return isOverCarousel(e) }
+        let dx = e.scrollingDeltaX, dy = e.scrollingDeltaY
+        guard e.hasPreciseScrollingDeltas else {
+            // An ordinary wheel: one click, one pet.
+            guard isOverCarousel(e) else { return false }
+            wheelTravel += abs(dx) > abs(dy) ? dx : dy
+            if abs(wheelTravel) >= 1 { step(wheelTravel < 0 ? 1 : -1); wheelTravel = 0 }
+            return true
+        }
+        switch e.phase {
+        case .began, .mayBegin:
+            isSwiping = isOverCarousel(e)
+            lastSwipeAt = e.timestamp
+            return isSwiping
+        case .changed:
+            guard isSwiping else { return false }
+            let before = model.selection
+            model.move { $0.drag(points: dx, dt: e.timestamp - lastSwipeAt) }
+            lastSwipeAt = e.timestamp
+            // Felt only while your fingers are on the trackpad, which is the
+            // only time macOS can play it.
+            if model.selection != before {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            }
+            return true
+        case .ended, .cancelled:
+            guard isSwiping else { return false }
+            isSwiping = false
+            model.move { $0.release(pausedFor: e.timestamp - self.lastSwipeAt) }
+            startSettling()
+            return true
+        default:
+            return isSwiping
+        }
+    }
+
+    private func isOverCarousel(_ e: NSEvent) -> Bool {
+        guard let panel else { return false }
+        let fromTop = panel.frame.height - e.locationInWindow.y - model.geometry.topInset
+        return fromTop < NotchModel.chromeHeight + NotchModel.rosterHeight
+    }
+
+    private func step(_ by: Int) {
+        model.step(by)
+    }
+
+    /// Runs only while the row is moving, at whatever rate the display does.
+    private func startSettling() {
+        rememberFront()
+        guard model.carousel.isMoving else { return }
+        if Self.reduceMotion || panel?.isVisible != true { return settleCarousel() }
+        guard link == nil, metronome == nil else { return }
+        guard panel?.screen != nil else {
+            metronome = Timer.scheduledTimer(withTimeInterval: 1.0 / 120, repeats: true) { [weak self] _ in self?.moveRow(by: 1.0 / 120 / NotchMotion.slowdown) }
             return
         }
-
-        guard let controller = controller else { return }
-        let pets: [NotchShelfView.Entry] = controller.characters.compactMap { pet in
-            // Hand the shelf the whole animation for whatever the pet is
-            // doing, so it plays rather than freezing on one frame.
-            guard let pack = pet.petPack else { return nil }
-            let frames = pack.frames[pet.spriteState] ?? pack.frames[.idle] ?? []
-            guard !frames.isEmpty else { return nil }
-            return NotchShelfView.Entry(slug: pet.petSlug,
-                                        provider: pet.resolvedProvider,
-                                        frames: frames,
-                                        fps: pack.metadata.animations[pet.spriteState]?.fps ?? 8,
-                                        tint: Self.statusColour(for: pet.spriteState),
-                                        isBusy: pet.isAgentBusy)
-        }
-        view.update(entries: pets)
-
-        let store = ActivityStore.shared
-        let bySlug = Dictionary(uniqueKeysWithValues: controller.characters.map { ($0.petSlug, $0) })
-        let rows = store.records.prefix(12).map { record -> NotchShelfView.ActivityRow in
-            NotchShelfView.ActivityRow(
-                name: record.petSlug,
-                provider: record.provider.displayName,
-                providerKind: record.provider,
-                slug: record.petSlug,
-                activity: record.activity,
-                state: record.state,
-                trailing: Self.trailing(for: record),
-                remedy: record.remedy?.title,
-                tint: Self.tint(for: record.state),
-                image: bySlug[record.petSlug]?.currentSpriteFrame())
-        }
-        if let active = controller.characters.first {
-            let live = store.live.first { $0.petSlug == active.petSlug }
-            let dir = PetLibrary.preferredWorkingDirectory(for: active.petSlug)?
-                .path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
-            view.update(word: live == nil ? "Idle" : "Working",
-                        caption: live?.activity ?? "Nothing in flight",
-                        subtitle: [active.resolvedProvider.displayName, dir]
-                            .compactMap { $0 }.joined(separator: " · "))
-        }
-        let totals = store.totals()
-        view.update(rows: Array(rows),
-                    summary: totals.turns == 0 ? ""
-                        : "last 20 min · \(totals.turns) turns\(totals.failures > 0 ? " · \(totals.failures) failed" : "")")
+        link = panel?.contentView?.displayLink(target: self, selector: #selector(tick(_:)))
+        link?.add(to: .main, forMode: .common)
     }
 
-    /// Duration plus whatever the provider said about usage — never a number
-    /// we worked out ourselves.
-    static func trailing(for record: ActivityStore.Record) -> String {
-        let seconds = Int(record.duration.rounded())
-        let time = seconds >= 60 ? "\(seconds / 60)m \(seconds % 60)s" : "\(seconds)s"
-        guard let usage = record.usageNote, !usage.isEmpty else { return time }
-        return "\(time) · \(usage)"
+    @objc private func tick(_ link: CADisplayLink) {
+        moveRow(by: min(link.targetTimestamp - link.timestamp, 1.0 / 20))
     }
 
-    static func tint(for state: ActivityStore.Record.State) -> NSColor {
-        switch state {
-        case .live:        return NSColor(srgbRed: 0.81, green: 0.89, blue: 0.96, alpha: 1)
-        case .done:        return NSColor(srgbRed: 0.18, green: 0.84, blue: 0.66, alpha: 1)
-        case .failed:      return NSColor(srgbRed: 1.00, green: 0.23, blue: 0.36, alpha: 1)
-        case .interrupted: return NSColor(white: 0.55, alpha: 1)
+    private func moveRow(by seconds: TimeInterval) {
+        model.move { $0.advance(seconds) }
+        guard !model.carousel.isMoving else { return }
+        link?.invalidate()
+        link = nil
+        metronome?.invalidate()
+        metronome = nil
+        rememberFront()
+    }
+
+    private func settleCarousel() {
+        model.move { $0.finish() }
+        rememberFront()
+    }
+
+    private func rememberFront() {
+        guard !model.isDemo, let id = model.front?.id else { return }
+        UserDefaults.standard.set(id, forKey: Self.frontKey)
+        setNeedsRefresh()
+    }
+
+    // MARK: - Keyboard
+
+    /// Returns true if the key was used.
+    private func pressed(_ e: NSEvent) -> Bool {
+        guard let panel, e.window === panel, stages.stage == .expanded else { return false }
+        let flags = e.modifierFlags.intersection([.command, .option, .control, .shift])
+        if flags == .command {
+            switch e.charactersIgnoringModifiers {
+            case "1": model.show(.pets); return true
+            case "2": model.show(.chat); return true
+            case "3": model.show(.activity); return true
+            case "[": step(-1); return true
+            case "]": step(1); return true
+            case ",": model.actions.settings(); return true
+            case "w": dismiss(); return true
+            case "n" where model.mode == .chat:
+                if let id = model.front?.id { model.actions.newChat(id) }
+                return true
+            default: return false
+            }
         }
-    }
-
-    /// Status is carried by one colour per state — the same vocabulary the
-    /// sprite already speaks, so the shelf and the pet never disagree.
-    static func statusColour(for state: PetState) -> NSColor {
-        switch state {
-        case .failed:                 return NSColor(srgbRed: 1.00, green: 0.23, blue: 0.36, alpha: 1)
-        case .waiting:                return NSColor(srgbRed: 1.00, green: 0.70, blue: 0.14, alpha: 1)
-        case .review:                 return NSColor(srgbRed: 0.61, green: 0.42, blue: 1.00, alpha: 1)
-        case .jumping:                return NSColor(srgbRed: 0.18, green: 0.84, blue: 0.66, alpha: 1)
-        default:                      return NSColor(srgbRed: 0.81, green: 0.89, blue: 0.96, alpha: 1)
+        if e.keyCode == 53 { // Escape goes back one step at a time.
+            if model.mode == .pets, model.isPetOpen { model.openPet(false) }
+            else if model.mode != .pets { model.show(.pets) }
+            else { dismiss() }
+            return true
+        }
+        // Anything else belongs to whoever is typing.
+        guard flags.isEmpty, model.mode == .pets, !(panel.firstResponder is NSText) else { return false }
+        switch e.keyCode {
+        case 123: step(-1); return true
+        case 124: step(1); return true
+        case 36, 49, 76: // Return, Space, Enter
+            if model.isPetOpen { model.show(.chat) } else { model.openPet(true) }
+            return true
+        default: return false
         }
     }
 
-    deinit {
-        hoverTimer?.invalidate()
-        if let feedObserver { NotificationCenter.default.removeObserver(feedObserver) }
+    // MARK: - Content
+
+    /// A reply can arrive as hundreds of small pieces. Twelve updates a second
+    /// reads as smooth and costs a fraction of one per piece.
+    private func setNeedsRefresh() {
+        guard refreshWork == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            self?.refreshWork = nil
+            self?.refresh()
+        }
+        refreshWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: work)
+    }
+
+    func refresh() {
+        model.isDemo = NotchDemoData.isEnabled
+        let front = model.front?.id ?? UserDefaults.standard.string(forKey: Self.frontKey)
+        if model.isDemo {
+            NotchDemoData.fill(model, front: front)
+        } else {
+            let out = Set((controller?.characters ?? []).filter { $0.placement != .notch }.map(\.petSlug))
+            let installed = PetLibrary.shared.pets
+            // A pet is in the notch or out on the desktop, never both, unless
+            // it needs an answer: this is where answers are given.
+            let here = installed.filter { !out.contains($0.slug) || !PetConversation.of($0.slug).pending.isEmpty }
+            model.setPets(here.map(NotchModel.pet(from:)), front: front)
+            model.awayCount = installed.count - here.count
+            let names = Dictionary(uniqueKeysWithValues: installed.map { ($0.slug, $0.displayName) })
+            set(\.rows, ActivityStore.shared.records.prefix(40).map { NotchModel.row(from: $0, names: names) })
+            set(\.totals, ActivityStore.shared.totals())
+            set(\.plan, PlanMeter.shared.claude)
+            model.asks = installed.flatMap { pet in
+                PetConversation.of(pet.slug).pending.map { NotchModel.Ask(pet: pet.slug, request: $0) }
+            }
+            set(\.lines, model.front.map { NotchModel.lines(from: PetConversation.of($0.id)) } ?? [])
+        }
+        updateHold()
+    }
+
+    /// Assigning an equal value would still redraw everything that reads it.
+    private func set<V: Equatable>(_ path: ReferenceWritableKeyPath<NotchModel, V>, _ value: V) {
+        if model[keyPath: path] != value { model[keyPath: path] = value }
+    }
+
+    /// A pet changed. Decide whether that is worth opening the shelf for.
+    private func noticed(_ talk: PetConversation) {
+        let before = lastStatus[talk.slug] ?? .idle
+        lastStatus[talk.slug] = talk.status
+        guard before != talk.status, !model.isDemo else { return }
+        switch talk.status {
+        case .needsYou:
+            announce(talk, for: 8)
+            Chime.play(.attention)
+        case .done, .failed:
+            // Someone reading that pet's chat already knows.
+            guard before == .working || before == .needsYou, !isWatching(talk.slug) else { return }
+            announce(talk, for: 4)
+            if controller?.characters.contains(where: { $0.petSlug == talk.slug }) != true { Chime.play(.done) }
+        default:
+            // Answered or restarted: nothing left to announce.
+            if model.notice?.pet == talk.slug {
+                model.notice = nil
+                stages.clearAlert(at: now())
+                apply()
+            }
+        }
+        NotificationCenter.default.post(name: Self.attentionChanged, object: nil)
+    }
+
+    /// Posted when the number of pets waiting for the user may have changed.
+    static let attentionChanged = Notification.Name("NotchCommandCentre.attentionChanged")
+
+    private func isWatching(_ slug: String) -> Bool {
+        if stages.stage == .expanded, model.front?.id == slug { return true }
+        return controller?.characters.first { $0.petSlug == slug }?.isIdleForPopover ?? false
+    }
+
+    private func announce(_ talk: PetConversation, for seconds: TimeInterval) {
+        guard stages.stage != .expanded, NotchSettings.opensForNews else { return }
+        model.notice = .init(pet: talk.slug, status: talk.status)
+        stages.alert(until: now() + seconds)
+        apply()
+    }
+
+    // MARK: - Actions
+
+    private func wireActions() {
+        model.actions.animate = { [weak self] perch, change in
+            if let self { self.animate(to: perch, change) } else { change() }
+        }
+        model.actions.petSettings = { [weak self] slug in
+            self?.dismiss()
+            SettingsWindowController.shared.show(.pets, pet: slug)
+        }
+        model.actions.send = { [weak self] slug, text in
+            guard let self else { return }
+            if self.model.isDemo { NotchDemoData.sent(text); self.refresh() } else { PetConversation.of(slug).send(text) }
+        }
+        model.actions.stop = { [weak self] slug in
+            guard self?.model.isDemo == false else { return }
+            PetConversation.of(slug).stop()
+        }
+        model.actions.newChat = { [weak self] slug in
+            guard self?.model.isDemo == false else { return }
+            PetConversation.of(slug).startNew()
+        }
+        model.actions.decide = { [weak self] ask, decision in
+            guard let self else { return }
+            if self.model.isDemo { NotchDemoData.answered(); self.refresh(); self.layoutChanged() }
+            else { PetConversation.of(ask.pet).answer(ask.request.id, decision) }
+        }
+        model.actions.fix = { remedy in
+            if case .signIn(let provider) = remedy { SignIn.start(provider) }
+        }
+        model.actions.addPet = { [weak self] in self?.dismiss(); PetGalleryWindowController.shared.show() }
+        model.actions.settings = { [weak self] in self?.dismiss(); SettingsWindowController.shared.show() }
+        model.actions.quit = { NSApp.terminate(nil) }
+        model.actions.dismiss = { [weak self] in self?.dismiss() }
+        model.actions.expand = { [weak self] in
+            guard let self else { return }
+            // The pet that was speaking is the one to open on.
+            if let id = self.model.spokesPet?.id { self.model.bringToFront(id) }
+            if self.model.notice != nil || self.model.frontAsk != nil { self.model.show(.pets); self.model.openPet(true) }
+            self.rememberFront()
+            self.stages.click()
+            self.apply()
+        }
+        model.actions.layoutChanged = { [weak self] in self?.layoutChanged() }
+        model.actions.carouselMoved = { [weak self] in self?.startSettling() }
+        model.actions.callHome = { [weak self] in
+            self?.controller?.callEveryoneHome()
+            self?.refresh()
+        }
+        model.actions.draftChanged = { [weak self] in self?.updateHold() }
+    }
+
+    private func layoutChanged() {
+        refresh()
+        updateMouse()
+        // The panel may have shrunk away from a pointer that has not moved.
+        pointerMoved()
+    }
+}
+
+// MARK: - Panel
+
+/// Takes the keyboard without bringing this app to the front, the way
+/// Spotlight does, so opening the notch never disturbs the window behind it.
+final class NotchPanel: NSPanel {
+    var onResignKey: () -> Void = {}
+    var takesKeyboard = true
+
+    init(contentRect: NSRect) {
+        super.init(contentRect: contentRect, styleMask: [.borderless, .nonactivatingPanel],
+                   backing: .buffered, defer: false)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        // Above the menu bar, or the top of the shelf would be hidden by it.
+        level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 1)
+        collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        isMovable = false
+        hidesOnDeactivate = false
+        animationBehavior = .none
+        ignoresMouseEvents = true
+        acceptsMouseMovedEvents = true
+        appearance = NSAppearance(named: .darkAqua)
+        title = "Mini Pet Agents"
+    }
+
+    override var canBecomeKey: Bool { takesKeyboard }
+    override var canBecomeMain: Bool { false }
+
+    /// AppKit would otherwise push the window down out of the menu bar.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+
+    override func resignKey() {
+        super.resignKey()
+        onResignKey()
+    }
+}
+
+final class NotchHostingView: NSHostingView<NotchRootView> {
+    /// The first click should press the button, not just wake the window.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// Without a tracking area an app in the background gets no pointer moves
+    /// over its own window.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.filter { $0.userInfo?["notch"] != nil }.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeAlways, .inVisibleRect],
+                                       owner: self, userInfo: ["notch": true]))
     }
 }

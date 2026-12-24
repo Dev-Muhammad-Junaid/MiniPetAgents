@@ -107,6 +107,17 @@ enum AgentProvider: String, CaseIterable, Codable {
         }
     }
 
+    /// One line to paste into Terminal.
+    var installCommand: String {
+        switch self {
+        case .claude:  return "curl -fsSL https://claude.ai/install.sh | bash"
+        case .codex:   return "npm install -g @openai/codex"
+        case .copilot: return "npm install -g @github/copilot"
+        case .cursor:  return "curl https://cursor.com/install -fsS | bash"
+        case .gemini:  return "curl -fsSL https://antigravity.google/cli/install.sh | bash"
+        }
+    }
+
     func createSession() -> any AgentSession {
         switch self {
         case .claude:  return ClaudeSession()
@@ -967,18 +978,6 @@ enum FeatureSelfTest {
         } else {
             fail("the feed failed to encode or decode")
         }
-
-        // Row formatting: time is ours to compute, usage is the provider's.
-        let e = store.beginTurn(petSlug: "pet-e", provider: .claude)
-        var rec = store.records.first!
-        expect(NotchCommandCentre.trailing(for: rec).hasSuffix("s"),
-               "a turn with no usage line shows only its duration")
-        store.noteUsage("2.1k · $0.04", for: e)
-        rec = store.records.first!
-        expect(NotchCommandCentre.trailing(for: rec).contains("2.1k · $0.04"),
-               "the provider's usage line is passed through to the row verbatim")
-        expect(NotchCommandCentre.tint(for: .interrupted) != NotchCommandCentre.tint(for: .failed),
-               "interrupted and failed are visually distinct, not the same red")
 
         store.clear()
         expect(store.records.isEmpty, "clearing empties the feed")

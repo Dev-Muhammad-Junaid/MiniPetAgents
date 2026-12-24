@@ -1,105 +1,146 @@
-import AppKit
+import Foundation
 
-/// Seeded content for the notch, so the whole surface can be experienced
-/// without waiting for four agents to actually be mid-turn.
+/// Seeded content for the notch, so the whole surface can be seen without
+/// several agents actually being mid-turn.
 ///
-/// Two rules this deliberately follows:
-///
-/// 1. It never touches `ActivityStore`. Demo rows are built here and handed
-///    straight to the view, so nothing fabricated can reach the persisted
-///    history on disk and be mistaken for a real record later.
-/// 2. The pets are the user's own installed packs, drawn from their real
-///    sprite sheets. Only the agent activity is invented, and the panel says
-///    so while demo mode is on.
+/// It fills the notch's model directly and never touches a conversation or the
+/// activity store, so nothing invented can be mistaken for a real record later.
+/// The pets are the user's own. Only what they are doing is made up, and the
+/// panel says so.
 enum NotchDemoData {
-
     private static let key = "app.notchDemoMode"
 
     static var isEnabled: Bool {
         get { UserDefaults.standard.bool(forKey: key) }
-        set { UserDefaults.standard.set(newValue, forKey: key) }
+        set {
+            UserDefaults.standard.set(newValue, forKey: key)
+            sentLines = []
+            hasAnswered = false
+        }
     }
 
-    /// Status hues, in the same vocabulary the live shelf uses.
-    private static let calm   = NSColor(srgbRed: 0.81, green: 0.89, blue: 0.96, alpha: 1)
-    private static let good   = NSColor(srgbRed: 0.18, green: 0.84, blue: 0.66, alpha: 1)
-    private static let wait   = NSColor(srgbRed: 1.00, green: 0.70, blue: 0.14, alpha: 1)
-    private static let review = NSColor(srgbRed: 0.61, green: 0.42, blue: 1.00, alpha: 1)
-    private static let bad    = NSColor(srgbRed: 1.00, green: 0.23, blue: 0.36, alpha: 1)
+    private static var began = Date()
+    private static var sentLines: [String] = []
+    private static var hasAnswered = false
 
-    /// One roster entry per installed pet, cycling through the status colours
-    /// so every state is visible at once.
-    /// One roster entry per installed pet, each playing a *different* sprite
-    /// state, so the shelf shows the whole animation vocabulary at once rather
-    /// than five copies of the same idle pose.
-    static func entries() -> [NotchShelfView.Entry] {
-        let script: [(PetState, NSColor, Bool, AgentProvider)] = [
-            (.running,  calm,   true,  .claude),   // the active one, hard at work
-            (.runRight, good,   true,  .codex),
-            (.waving,   wait,   false, .cursor),
-            (.review,   review, false, .copilot),
-            (.failed,   bad,    false, .claude),
+    static func sent(_ text: String) { sentLines.append(text) }
+    static func answered() { hasAnswered = true }
+
+    /// Start the clocks again, so a snapshot always shows the same times.
+    static func reset(at date: Date = Date()) {
+        began = date
+        sentLines = []
+        hasAnswered = false
+    }
+
+    private struct Part {
+        let provider: AgentProvider, folder: String, status: PetStatus
+        let word: String, caption: String
+        let started: TimeInterval, ended: TimeInterval?
+        let usage: TurnUsage?
+        var steps: [NotchModel.Step] = []
+    }
+
+    private static func usage(_ input: Int, _ output: Int, _ cost: Double?) -> TurnUsage {
+        TurnUsage(inputTokens: input, outputTokens: output, costUSD: cost)
+    }
+
+    private static var cast: [Part] {
+        [
+            Part(provider: .codex, folder: "~/Projects/api", status: .working,
+                 word: "Spelunking", caption: "Running npm test",
+                 started: -14, ended: nil, usage: usage(1_640, 460, 0.04),
+                 steps: [.init(work: .reading, text: "Reading PetPack.swift"),
+                         .init(work: .editing, text: "Editing PetPack.swift"),
+                         .init(work: .running, text: "Running npm test")]),
+            Part(provider: .claude, folder: "~/Projects/web", status: hasAnswered ? .working : .needsYou,
+                 word: hasAnswered ? "Burrowing" : "Needs you", caption: "Running git push origin main",
+                 started: -46, ended: nil, usage: usage(3_100, 900, nil)),
+            Part(provider: .cursor, folder: "~/Projects/ios", status: .done,
+                 word: "Done", caption: "Added dark mode to the settings screen",
+                 started: -190, ended: -118, usage: usage(6_300, 2_100, 0.11)),
+            Part(provider: .copilot, folder: "~/Notes", status: .failed,
+                 word: "Failed", caption: "Not signed in to Copilot",
+                 started: -240, ended: -238, usage: nil),
+            Part(provider: .claude, folder: "~", status: .idle,
+                 word: "Ready", caption: "Nothing on the go",
+                 started: 0, ended: 0, usage: nil),
         ]
-        var out: [NotchShelfView.Entry] = []
-        for (i, pet) in PetLibrary.shared.pets.prefix(5).enumerated() {
-            guard let pack = pet.loadPack() else { continue }
-            let (state, tint, busy, provider) = script[i % script.count]
-            let frames = pack.frames[state] ?? pack.frames[.idle] ?? []
-            guard !frames.isEmpty else { continue }
-            out.append(NotchShelfView.Entry(slug: pet.slug,
-                                            provider: provider,
-                                            frames: frames,
-                                            fps: pack.metadata.animations[state]?.fps ?? 8,
-                                            tint: tint,
-                                            isBusy: busy))
+    }
+
+    static func fill(_ model: NotchModel, front: String?) {
+        let installed = PetLibrary.shared.pets
+        let pets = installed.enumerated().map { i, pet -> NotchModel.Pet in
+            let p = cast[i % cast.count]
+            return NotchModel.Pet(id: pet.slug, name: pet.displayName, provider: p.provider, folder: p.folder,
+                                  status: p.status, word: p.word, shortWord: p.word, caption: p.caption,
+                                  steps: p.steps,
+                                  startedAt: p.status == .idle ? nil : began.addingTimeInterval(p.started),
+                                  endedAt: p.ended.map { began.addingTimeInterval($0) }, usage: p.usage)
         }
+        model.setPets(pets, front: front)
+        model.awayCount = 0
+        model.rows = rows(for: pets)
+        model.totals = ActivityStore.Totals(turns: 6, failures: 1, tokens: 36_500, costUSD: 0.43)
+        model.plan = PlanUsage(fiveHour: .init(used: 0.38, resetsAt: nil), week: .init(used: 0.21, resetsAt: nil))
+        model.lines = lines(for: model.front)
+        model.asks = hasAnswered ? [] : pets.filter { $0.status == .needsYou }.map {
+            NotchModel.Ask(pet: $0.id, request: PermissionRequest(
+                id: "demo-" + $0.id, provider: $0.provider, tool: "Bash",
+                input: ["command": "git push origin main", "description": "Push the finished branch"],
+                suggestions: [["type": "addRules"]]))
+        }
+    }
+
+    private static func rows(for pets: [NotchModel.Pet]) -> [NotchModel.Row] {
+        guard !pets.isEmpty else { return [] }
+        func at(_ i: Int) -> NotchModel.Pet { pets[i % pets.count] }
+        var out: [NotchModel.Row] = []
+        func add(_ i: Int, _ status: PetStatus, _ text: String, word: String = "",
+                 from: TimeInterval, to: TimeInterval?, _ use: TurnUsage?, remedy: ActivityStore.Remedy? = nil) {
+            out.append(NotchModel.Row(id: "demo-\(out.count)", pet: at(i).id, petName: at(i).name,
+                                      provider: at(i).provider, status: status, word: word, text: text,
+                                      startedAt: began.addingTimeInterval(from),
+                                      endedAt: to.map { began.addingTimeInterval($0) }, usage: use, remedy: remedy))
+        }
+        add(0, .working, "Running npm test", word: "Spelunking", from: -14, to: nil, usage(1_640, 460, 0.04))
+        add(1, hasAnswered ? .working : .needsYou, "Running git push origin main",
+            word: hasAnswered ? "Burrowing" : "Waiting for you", from: -46, to: nil, usage(3_100, 900, nil))
+        add(2, .done, "Added dark mode to the settings screen", from: -190, to: -118, usage(6_300, 2_100, 0.11))
+        add(3, .failed, "Not signed in to Copilot", from: -240, to: -238, nil, remedy: .signIn(at(3).provider))
+        add(0, .done, "All 169 checks pass. The two failures were blank frames.", from: -620, to: -436, usage(17_800, 4_200, 0.28))
+        add(4, .stopped, "Stopped", from: -900, to: -859, nil)
         return out
     }
 
-    /// A feed covering every row state the real one can produce: two turns in
-    /// flight, two finished, one failed with its remedy, one interrupted.
-    static func rows() -> [NotchShelfView.ActivityRow] {
-        let names = PetLibrary.shared.pets.map { $0.slug }
-        func name(_ i: Int) -> String { i < names.count ? names[i] : "pet \(i + 1)" }
-        let packs = entries()
-        func image(_ i: Int) -> NSImage? { i < packs.count ? packs[i].image : nil }
-        func frames(_ i: Int) -> [NSImage] { i < packs.count ? packs[i].frames : [] }
-        func fps(_ i: Int) -> Double { i < packs.count ? packs[i].fps : 8 }
-
-        func row(_ i: Int, _ provider: AgentProvider, _ activity: String,
-                 _ state: ActivityStore.Record.State, _ trailing: String,
-                 _ tint: NSColor, remedy: String? = nil, live: Bool = false)
-        -> NotchShelfView.ActivityRow {
-            NotchShelfView.ActivityRow(
-                name: name(i), provider: provider.displayName,
-                providerKind: provider, slug: name(i),
-                activity: activity, state: state, trailing: trailing,
-                remedy: remedy, tint: tint, image: image(i),
-                frames: live ? frames(i) : [], fps: fps(i))
+    private static func lines(for pet: NotchModel.Pet?) -> [NotchModel.Line] {
+        guard let pet else { return [] }
+        var out: [NotchModel.Line] = []
+        func say(_ kind: NotchModel.Line.Kind, _ text: String) { out.append(.init(id: out.count, kind: kind, text: text)) }
+        switch pet.status {
+        case .working, .stopped:
+            say(.user, "Run the test suite and tell me what broke")
+            say(.tool, "Bash: npm test")
+            say(.reply, "Two of 169 checks failed, both in the **sprite loader**. They read past the end of a row, into blank cells.")
+            say(.user, "Fix it and run them again")
+        case .needsYou:
+            say(.user, "Tidy up the branch and push it")
+            say(.tool, "Bash: git rebase main")
+            say(.reply, "Rebased onto `main` with no conflicts. Ready to push.")
+        case .done:
+            say(.user, "Add dark mode to the settings screen")
+            say(.tool, "Edit: SettingsView.swift")
+            say(.reply, "Done. The screen follows the system setting, and I checked both looks.")
+        case .failed:
+            say(.user, "Summarise my notes from Tuesday")
+            say(.error, "Not signed in to Copilot")
+        case .idle:
+            break
         }
-
-        return [
-            row(0, .claude,  "Spelunking · running the test suite", .live, "14s · 2.1k", calm, live: true),
-            row(1, .codex,   "Percolating · reading the diff",      .live, "9s · 840",   good, live: true),
-            row(2, .cursor,  "Bash · npm run build",                .done, "1m 12s · 8.4k · $0.11", good),
-            row(3, .copilot, "Not signed in to Copilot",            .failed, "—",        bad, remedy: "Sign in"),
-            row(4, .claude,  "Replied",                             .done, "3m 04s · 22k · $0.28", good),
-            row(0, .codex,   "Interrupted — the app quit mid-turn", .interrupted, "41s", NSColor(white: 0.55, alpha: 1)),
-        ]
+        for text in sentLines {
+            say(.user, text)
+            say(.reply, "This is demo data, so nobody is listening. Turn it off in Settings to talk to your pets.")
+        }
+        return out
     }
-
-    /// A short seeded conversation so Chat can be seen working.
-    static func chat() -> [NotchShelfView.ChatLine] {
-        [
-            .init(isUser: true,  text: "run the test suite and tell me what broke"),
-            .init(isUser: false, text: "Running it now — 169 checks. Two failed, both in the sprite pack loader."),
-            .init(isUser: true,  text: "what's the common cause?"),
-            .init(isUser: false, text: "Both read a frame index past the end of a row. The padding cells again."),
-        ]
-    }
-
-    static let summary = "demo data · 6 turns · 33k · $0.39"
-    static let subtitle = "Claude · ~/Projects/api"
-    static let word = "Spelunking"
-    static let caption = "running the test suite · 14s · 2.1k"
 }

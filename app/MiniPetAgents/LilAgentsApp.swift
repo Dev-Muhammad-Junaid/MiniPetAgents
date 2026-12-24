@@ -51,6 +51,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             EdgeSelfTest.run(provider: provider)
         }
 
+        if let i = CommandLine.arguments.firstIndex(of: "--snapshot-notch"), i + 1 < CommandLine.arguments.count {
+            NSApp.setActivationPolicy(.prohibited)
+            return NotchSnapshots.run(into: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
+        }
+        if CommandLine.arguments.contains("--time-notch") {
+            NSApp.setActivationPolicy(.prohibited)
+            return NotchSnapshots.film(into: nil)
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--film-notch"), i + 1 < CommandLine.arguments.count {
+            NSApp.setActivationPolicy(.prohibited)
+            let acts = CommandLine.arguments.dropFirst(i + 2).first.map { $0.split(separator: ",").compactMap { Int($0) } } ?? []
+            return NotchSnapshots.film(into: URL(fileURLWithPath: CommandLine.arguments[i + 1]), only: Set(acts))
+        }
+
         // Writing to a CLI that has just died must be an error, not a crash.
         signal(SIGPIPE, SIG_IGN)
         NSApp.setActivationPolicy(.accessory)
@@ -58,6 +72,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         controller = PetAgentsController()
         PetGalleryWindowController.shared.controller = controller
         BroadcastComposerController.shared.controller = controller
+        SettingsWindowController.shared.controller = controller
         controller?.start()
         setupMenuBar()
 

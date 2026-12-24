@@ -1,0 +1,260 @@
+import AppKit
+import SwiftUI
+
+/// `--snapshot-notch <folder>` draws every state of the notch into PNG files.
+///
+/// Each state is laid out in a window beyond the edge of the display, and the
+/// app then draws its own layers into an image. That needs no Screen Recording
+/// permission, and nobody's pointer, screen or history is touched, so it can
+/// run while the Mac is in use.
+enum NotchSnapshots {
+    private static var windows: [NSWindow] = []
+
+    /// The built-in display of a 14-inch MacBook Pro, in points.
+    static let notched = NotchGeometry(screen: CGRect(x: 0, y: 0, width: 1512, height: 982), safeTop: 32,
+                                       left: CGRect(x: 0, y: 950, width: 663.5, height: 32),
+                                       right: CGRect(x: 848.5, y: 950, width: 663.5, height: 32), menuBar: 33)
+    /// The 2026 model with a Dynamic Island, from its reported measurements.
+    static let island = NotchGeometry(screen: CGRect(x: 0, y: 0, width: 1512, height: 982), safeTop: 40,
+                                      left: CGRect(x: 0, y: 942, width: 726.5, height: 40),
+                                      right: CGRect(x: 785.5, y: 942, width: 726.5, height: 40), menuBar: 40)
+    static let plain = NotchGeometry(screen: CGRect(x: 0, y: 0, width: 1920, height: 1080), safeTop: 0,
+                                     left: nil, right: nil, menuBar: 24)
+
+    static func run(into folder: URL) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let states: [PetState] = [.idle, .running, .waiting, .review, .failed]
+        PetLibrary.shared.pets.forEach { SpriteCache.shared.loadNow(slug: $0.slug, states: states) }
+        NotchDemoData.reset()
+
+        func pet(_ i: Int) -> String? { PetLibrary.shared.pets.dropFirst(i).first?.slug }
+        func shot(_ name: String, _ g: NotchGeometry = notched, _ stage: NotchStages.Stage = .expanded,
+                  front: Int = 0, _ set: (NotchModel) -> Void = { _ in }) {
+            let model = NotchModel(geometry: g)
+            model.isDemo = false
+            NotchDemoData.fill(model, front: pet(front))
+            model.stage = stage
+            set(model)
+            show(name, model)
+        }
+
+        shot("01-resting-working", notched, .resting)
+        shot("02-resting-needs-you", notched, .resting) { m in m.notice = pet(1).map { .init(pet: $0, status: .needsYou) } }
+        shot("03-resting-done", notched, .resting) { m in m.notice = pet(2).map { .init(pet: $0, status: .done) } }
+        shot("04-pets")
+        shot("05-pet-open") { $0.openPet(true) }
+        shot("06-asking", front: 1) { $0.openPet(true) }
+        shot("07-chat") { $0.show(.chat) }
+        shot("08-chat-asking", front: 1) { $0.show(.chat) }
+        shot("09-activity") { $0.show(.activity) }
+        shot("10-empty") { $0.setPets([], front: nil) }
+        shot("11-everyone-out") { $0.setPets([], front: nil); $0.awayCount = 3 }
+        shot("12-question", front: 1) { m in
+            m.openPet(true)
+            m.asks = pet(1).map { [.init(pet: $0, request: question)] } ?? []
+        }
+        shot("13-plan", front: 1) { m in
+            m.openPet(true)
+            m.asks = pet(1).map { [.init(pet: $0, request: plan)] } ?? []
+        }
+        shot("14-island-resting", island, .resting)
+        shot("15-island-pets", island)
+        shot("16-plain-resting", plain, .resting)
+        shot("17-plain-pets", plain)
+        shot("18-mid-swipe") { $0.move { $0.drag(points: -41, dt: 0.016) } }
+        shot("19-chat-empty", front: 4) { $0.show(.chat) }
+        shot("20-pet-failed", front: 3) { $0.openPet(true) }
+
+        // Long enough for SwiftUI to lay out and for text to be drawn.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            var failed = 0
+            for w in windows where !write(w, to: folder.appendingPathComponent(w.title + ".png")) { failed += 1 }
+            print("\(windows.count - failed) of \(windows.count) states drawn in \(folder.path)")
+            fflush(stdout)
+            exit(failed == 0 ? 0 : 1)
+        }
+    }
+
+    // MARK: Filmstrip
+
+    private static var centre: NotchCommandCentre?
+    private static var activity: NSObjectProtocol?
+
+    /// `--film-notch <folder>` runs the real panel, off the edge of the
+    /// display, through its real transitions at an eighth of their speed, and
+    /// draws as many frames as it can. Motion cannot be judged from a still,
+    /// and this shows each step of it.
+    ///
+    /// With no folder (`--time-notch`) nothing is drawn. It reports instead how
+    /// long the main thread was busy in each act, which is what makes an
+    /// animation stutter.
+    ///
+    /// `only` films some of the acts, by number, and hurries through the rest.
+    static func film(into folder: URL?, only: Set<Int> = []) {
+        if let folder {
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            NotchMotion.slowdown = 8
+        }
+        activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "Measuring animation")
+        let states: [PetState] = [.idle, .running, .waiting, .review, .failed, .runRight, .runLeft]
+        PetLibrary.shared.pets.forEach { SpriteCache.shared.loadNow(slug: $0.slug, states: states) }
+        let away = (NSScreen.screens.map(\.frame.maxX).max() ?? 4_000) + 400
+        let g = NotchGeometry(screen: CGRect(x: away, y: 0, width: 1512, height: 982), safeTop: 32,
+                              left: CGRect(x: away, y: 950, width: 663.5, height: 32),
+                              right: CGRect(x: away + 848.5, y: 950, width: 663.5, height: 32), menuBar: 33)
+        let c = NotchCommandCentre(controller: nil, geometry: g)
+        // Somebody may be typing in another app while this runs.
+        c.takesKeyboard = false
+        centre = c
+        c.refresh()
+        if let id = PetLibrary.shared.pets.first?.slug { c.model.bringToFront(id) }
+        let notch = NSPoint(x: g.centreX, y: g.screen.maxY - 10)
+        c.pointer(at: notch)
+        // Each act: a name, what happens, and how long to film it.
+        var acts: [(String, () -> Void, TimeInterval)] = [
+            ("1-hover", {}, 0.6),
+            ("2-click", { c.model.actions.expand() }, 0.7),
+            ("3-next-pet", { c.model.step(1) }, 0.6),
+            ("4-open-pet", { c.model.openPet(true) }, 0.6),
+            ("5-chat", { c.model.show(.chat) }, 0.6),
+            ("6-activity", { c.model.show(.activity) }, 0.6),
+            ("7-close", { c.dismiss() }, 0.6),
+        ]
+        if folder == nil {
+            // Once more, now that everything has been built.
+            acts += [("8-open-again", { c.open(mode: .pets) }, 0.6), ("9-chat-again", { c.model.show(.chat) }, 0.6),
+                     ("10-close-again", { c.dismiss() }, 0.6)]
+        }
+        // Written once filming is over: saving a frame takes longer than one.
+        var reel: [(String, CGImage)] = []
+        func next() {
+            guard !acts.isEmpty else {
+                guard let folder else { exit(0) }
+                let ok = reel.reduce(true) { save($1.1, to: folder.appendingPathComponent($1.0 + ".png")) && $0 }
+                print("\(reel.count) frames in \(folder.path)")
+                fflush(stdout)
+                exit(ok ? 0 : 1)
+            }
+            let (name, act, length) = acts.removeFirst()
+            let began = CACurrentMediaTime(), before = spent()
+            if folder != nil, !only.isEmpty, !only.contains(Int(name.prefix { $0.isNumber }) ?? 0) {
+                NotchMotion.slowdown = 1
+                act()
+                return DispatchQueue.main.asyncAfter(deadline: .now() + 0.7, execute: next)
+            }
+            if folder != nil { NotchMotion.slowdown = 8 }
+            act()
+            guard folder != nil else { return time(name, first: spent() - before, for: length, then: next) }
+            var frame = 0
+            Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { t in
+                let at = (CACurrentMediaTime() - began) / NotchMotion.slowdown
+                guard at < length else { t.invalidate(); return DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: next) }
+                if let panel = c.panel, panel.isVisible, let image = draw(panel, scale: 1) {
+                    reel.append((String(format: "%@-%02d-%03dms", name, frame, Int(at * 1000)), image))
+                }
+                frame += 1
+            }
+        }
+        // The shelf opens a second after the pointer arrives.
+        DispatchQueue.main.asyncAfter(deadline: .now() + NotchSettings.hoverDelay - 0.03, execute: next)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 75) { exit(1) }
+    }
+
+    /// Processor time used by the main thread, in milliseconds. Unlike the
+    /// clock on the wall it does not grow when other apps keep the Mac busy.
+    private static func spent() -> Double {
+        var t = timespec()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t)
+        return Double(t.tv_sec) * 1000 + Double(t.tv_nsec) / 1_000_000
+    }
+
+    /// Measure each pass of the run loop, from waking up to going back to
+    /// sleep: the work a frame has to wait for.
+    private static func time(_ name: String, first: Double, for length: TimeInterval, then next: @escaping () -> Void) {
+        var woke = spent(), work: [Double] = []
+        let watch = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity([.afterWaiting, .beforeWaiting]).rawValue, true, .max) { _, what in
+            if what == .afterWaiting { woke = spent() } else { work.append(spent() - woke) }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), watch, .commonModes)
+        DispatchQueue.main.asyncAfter(deadline: .now() + length) {
+            CFRunLoopRemoveObserver(CFRunLoopGetMain(), watch, .commonModes)
+            print(String(format: "%-15@ start %5.1f ms   heaviest frame %5.1f ms   frames over 8.3 ms: %2d of %2d   total %4.0f ms",
+                         name as NSString, first, work.max() ?? 0, work.filter { $0 > 8.3 }.count, work.count, first + work.reduce(0, +)))
+            fflush(stdout)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: next)
+        }
+    }
+
+    private static func write(_ window: NSWindow, to url: URL) -> Bool {
+        draw(window, scale: 2).map { save($0, to: url) } ?? false
+    }
+
+    private static func draw(_ window: NSWindow, scale: CGFloat) -> CGImage? {
+        guard let view = window.contentView, let layer = view.layer else { return nil }
+        let w = Int(view.bounds.width * scale), h = Int(view.bounds.height * scale)
+        guard let canvas = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                     space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        canvas.scaleBy(x: scale, y: scale)
+        if layer.contentsAreFlipped() {
+            canvas.translateBy(x: 0, y: view.bounds.height)
+            canvas.scaleBy(x: 1, y: -1)
+        }
+        layer.render(in: canvas)
+        return canvas.makeImage()
+    }
+
+    private static func save(_ image: CGImage, to url: URL) -> Bool {
+        guard let file = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else { return false }
+        CGImageDestinationAddImage(file, image, nil)
+        return CGImageDestinationFinalize(file)
+    }
+
+    private static let question = PermissionRequest(id: "q", provider: .claude, tool: "AskUserQuestion", input: [
+        "questions": [["question": "Which database should the new service use?", "multiSelect": false, "options": [
+            ["label": "Postgres", "description": "What the rest of the project uses"],
+            ["label": "SQLite", "description": "One file, nothing to run"],
+            ["label": "Leave it for now", "description": "Stub the storage layer"],
+        ]]]])
+    private static let plan = PermissionRequest(id: "p", provider: .claude, tool: "ExitPlanMode", input: [
+        "plan": "**Move uploads to a queue**\n\n1. Add a `jobs` table and a small worker\n2. Change the upload route to enqueue and return at once\n3. Show progress in the header\n4. Keep the old route behind a flag for one release"])
+
+    private static func show(_ name: String, _ model: NotchModel) {
+        let size = NSSize(width: 860, height: 520)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless,
+                              backing: .buffered, defer: false)
+        window.title = name
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        let host = NSHostingView(rootView: SnapshotStage(model: model).frame(width: size.width, height: size.height))
+        host.safeAreaRegions = []
+        window.contentView = host
+        // Past the right-hand edge of every display.
+        let edge = NSScreen.screens.map(\.frame.maxX).max() ?? 4_000
+        window.setFrameOrigin(NSPoint(x: edge + 200, y: 0))
+        window.orderFrontRegardless()
+        windows.append(window)
+    }
+}
+
+/// A stand-in for the top of a display: wallpaper, menu bar, and the camera
+/// housing drawn over everything, so anything hidden behind it is obvious.
+private struct SnapshotStage: View {
+    let model: NotchModel
+
+    var body: some View {
+        let g = model.geometry
+        ZStack(alignment: .top) {
+            LinearGradient(colors: [Color(hex: 0x3A4A6B), Color(hex: 0x6B5B7B), Color(hex: 0xC08A6A)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            Rectangle().fill(.black.opacity(0.28)).frame(height: g.band)
+            NotchRootView(model: model)
+            if let cutout = g.cutout {
+                Group {
+                    if g.housing == .island { Capsule().fill(.black).frame(width: cutout.width, height: cutout.height * 0.72).padding(.top, 5) }
+                    else { NotchShape(size: cutout.size, ear: 4, radius: 9).fill(.black).frame(width: cutout.width, height: cutout.height) }
+                }
+            }
+        }
+    }
+}

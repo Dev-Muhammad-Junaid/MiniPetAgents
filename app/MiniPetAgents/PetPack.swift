@@ -71,14 +71,7 @@ struct PetPack {
             return nil
         }
 
-        // Locate spritesheet — the spec recommends webp; we accept png too.
-        let candidates = ["spritesheet.webp", "spritesheet.png", "sprite.webp", "sprite.png"]
-        var sheetURL: URL?
-        for name in candidates {
-            let url = folderURL.appendingPathComponent(name)
-            if fm.fileExists(atPath: url.path) { sheetURL = url; break }
-        }
-        guard let sheetURL = sheetURL else {
+        guard let sheetURL = sheetURL(in: folderURL) else {
             NSLog("PetPack: no spritesheet found in \(folderURL.path)")
             return nil
         }
@@ -93,6 +86,42 @@ struct PetPack {
 
         return PetPack(slug: slug, folderURL: folderURL,
                        metadata: metadata, frames: frames, previewFrame: preview)
+    }
+
+    /// Some rows of a sheet, each frame copied into a bitmap of its own. A
+    /// cropped image keeps the whole decoded sheet alive behind it, 11 MB per
+    /// pet, and the notch only ever needs a row or two.
+    static func rows(_ states: [PetState], from folderURL: URL) -> [PetState: (frames: [CGImage], fps: Double)] {
+        guard let data = try? Data(contentsOf: folderURL.appendingPathComponent("pet.json")),
+              let info = try? PetMetadata.decode(from: data, slug: folderURL.lastPathComponent),
+              let url = sheetURL(in: folderURL), let sheet = loadImage(at: url),
+              info.gridCols > 0, info.gridRows > 0 else { return [:] }
+        let w = sheet.width / info.gridCols, h = sheet.height / info.gridRows
+        guard w > 0, h > 0 else { return [:] }
+        var out: [PetState: (frames: [CGImage], fps: Double)] = [:]
+        for state in states {
+            guard let anim = info.animations[state] else { continue }
+            let frames = anim.frames.compactMap { i -> CGImage? in
+                let row = i / info.gridCols, col = i % info.gridCols
+                guard row < info.gridRows,
+                      let cell = sheet.cropping(to: CGRect(x: col * w, y: row * h, width: w, height: h)),
+                      let canvas = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+                                                | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+                canvas.draw(cell, in: CGRect(x: 0, y: 0, width: w, height: h))
+                return canvas.makeImage()
+            }
+            if !frames.isEmpty { out[state] = (frames, anim.fps) }
+        }
+        return out
+    }
+
+    /// The spec recommends webp; png is accepted too.
+    private static func sheetURL(in folder: URL) -> URL? {
+        ["spritesheet.webp", "spritesheet.png", "sprite.webp", "sprite.png"]
+            .map { folder.appendingPathComponent($0) }
+            .first { FileManager.default.fileExists(atPath: $0.path) }
     }
 
     /// macOS Sonoma has built-in WebP via ImageIO, but WebP decode is
@@ -125,8 +154,11 @@ struct PetPack {
     }
 
     private static func decodeImageIO(at url: URL) -> CGImage? {
+        // Decode now and keep the result. Otherwise every frame cropped from the
+        // sheet decodes the whole sheet again.
+        let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+              let img = CGImageSourceCreateImageAtIndex(src, 0, options) else { return nil }
         return img
     }
 
@@ -196,9 +228,11 @@ struct PetMetadata {
 
         let credit = root["credit"] as? String ?? root["author"] as? String
 
-        // Grid: try `grid: {cols, rows}`, then `cols`/`rows`, then default to 8x9.
+        // Grid: try `grid: {cols, rows}`, then `cols`/`rows`, then petdex's own
+        // sizes: 8x9, or 8x11 for sheets marked as version 2. Reading a newer
+        // sheet as nine rows cuts every pet in the wrong place.
         var cols = 8
-        var rows = 9
+        var rows = (root["spriteVersionNumber"] as? Int) == 2 ? 11 : 9
         if let grid = root["grid"] as? [String: Any] {
             cols = (grid["cols"] as? Int) ?? cols
             rows = (grid["rows"] as? Int) ?? rows

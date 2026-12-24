@@ -89,6 +89,14 @@ struct CarouselPhysics: Equatable {
         target = isRing ? t : min(max(t, 0), Double(max(0, count - 1)))
     }
 
+    /// Arrive at once, for Reduce Motion and when nobody is looking.
+    mutating func finish() {
+        guard let t = target else { return }
+        position = t
+        velocity = 0
+        target = nil
+    }
+
     /// Advance the spring by `dt` seconds, using the exact solution rather
     /// than small steps, so it behaves the same at 60 and 120 Hz.
     mutating func advance(_ dt: Double) {
@@ -103,7 +111,9 @@ struct CarouselPhysics: Equatable {
         position = t + (x + c * dt) * e
         velocity = (v - w * c * dt) * e
         if abs(position - t) < 0.001, abs(velocity) < 0.01 {
-            position = Double(index(for: Int(t.rounded())))
+            // Left unwrapped on purpose: renumbering the slots here would
+            // restart every sprite the moment the row came to rest.
+            position = t
             velocity = 0
             target = nil
         }

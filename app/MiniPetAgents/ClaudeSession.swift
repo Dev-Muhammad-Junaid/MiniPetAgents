@@ -290,6 +290,9 @@ class ClaudeSession: AgentSession {
                 input: request["input"] as? [String: Any] ?? [:],
                 suggestions: request["permission_suggestions"] as? [[String: Any]] ?? []))
 
+        case "rate_limit_event":
+            if let info = json["rate_limit_info"] as? [String: Any] { PlanMeter.shared.note(info) }
+
         case "control_cancel_request":
             if let id = json["request_id"] as? String { onPermissionWithdrawn?(id) }
 

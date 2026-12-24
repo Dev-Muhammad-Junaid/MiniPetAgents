@@ -1,0 +1,266 @@
+import SwiftUI
+
+enum MarkdownText {
+    /// Bold, italics, code and links, with line breaks kept. Text that does
+    /// not parse is shown exactly as it came.
+    static func inline(_ text: String) -> AttributedString {
+        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(text)
+    }
+}
+
+// MARK: - Chat
+
+/// The conversation with the pet at the front. Choosing another pet changes
+/// the conversation.
+struct ChatView: View {
+    let model: NotchModel
+    @FocusState private var isTyping: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let pet = model.front {
+                header(pet)
+                Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1).padding(.horizontal, 16)
+                if model.lines.isEmpty { greeting(pet) } else { transcript(pet) }
+                if let ask = model.frontAsk {
+                    AskCard(model: model, pet: pet, ask: ask).id(ask.id)
+                        .frame(height: min(model.detailHeight, 190)).padding(.horizontal, 12).padding(.bottom, 12)
+                } else {
+                    composer(pet)
+                }
+            }
+        }
+        .frame(height: 360)
+        .notchCard()
+        .onAppear { isTyping = true }
+        .onChange(of: model.front?.id) { isTyping = true }
+    }
+
+    private func header(_ pet: NotchModel.Pet) -> some View {
+        HStack(spacing: 12) {
+            SpriteView(slug: pet.id, state: pet.status.sprite).frame(width: 32, height: 32)
+                .opacity(model.flight == nil ? 1 : 0)
+                .overlay(alignment: .bottomTrailing) {
+                    Sigil(provider: pet.provider, tint: pet.status.color, size: 15).offset(x: 4, y: 3)
+                }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(pet.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(NotchTheme.ink)
+                Text(pet.status == .working ? pet.caption : "\(pet.provider.displayName) · \(pet.folder)")
+                    .font(.system(size: 11)).foregroundStyle(NotchTheme.muted).lineLimit(1).truncationMode(.middle)
+            }
+            Spacer()
+            if model.pets.count > 1 {
+                IconButton(symbol: "chevron.left", label: "Previous pet", size: 28) { model.step(-1) }
+                IconButton(symbol: "chevron.right", label: "Next pet", size: 28) { model.step(1) }
+            }
+            IconButton(symbol: "square.and.pencil", label: "New chat", size: 28) { model.actions.newChat(pet.id) }
+        }
+        .padding(.horizontal, 16).frame(height: 54)
+    }
+
+    /// Nothing said yet: the pet waves, and offers a few ways to begin.
+    private func greeting(_ pet: NotchModel.Pet) -> some View {
+        let isHome = pet.folder == "~"
+        return VStack(spacing: 14) {
+            SpriteView(slug: pet.id, state: .waving).frame(width: 72, height: 72)
+            Text(isHome ? "\(pet.name) is in your home folder. Give it a project to work in."
+                        : "\(pet.name) is ready in \(pet.folder)")
+                .font(.system(size: 13)).foregroundStyle(NotchTheme.muted)
+            HStack(spacing: 8) {
+                if isHome { Button("Choose a folder…") { model.actions.petSettings(pet.id) }.buttonStyle(PillButtonStyle()) }
+                ForEach(isHome ? ["What can you do?"] : ["Explain this project", "What changed lately?", "Run the tests"], id: \.self) { text in
+                    Button(text) { model.actions.send(pet.id, text) }.buttonStyle(PillButtonStyle())
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func transcript(_ pet: NotchModel.Pet) -> some View {
+        ScrollViewReader { scroller in
+            ScrollView {
+                LazyVStack(spacing: 8) {
+                    ForEach(model.lines) { ChatLineView(line: $0) }
+                    if pet.status == .working, model.lines.last?.kind != .reply {
+                        HStack(spacing: 7) {
+                            PulseDot(tint: NSColor(hex: pet.status.hex), isPulsing: true).frame(width: 7, height: 7)
+                            Text("\(pet.word)…").font(.system(size: 12, weight: .medium)).foregroundStyle(NotchTheme.muted)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 4)
+                    }
+                    Color.clear.frame(height: 1).id("end")
+                }
+                .padding(.horizontal, 16).padding(.vertical, 12)
+            }
+            .defaultScrollAnchor(.bottom)
+            .onChange(of: model.lines) { scroller.scrollTo("end", anchor: .bottom) }
+        }
+        .frame(maxHeight: .infinity)
+    }
+
+    private func composer(_ pet: NotchModel.Pet) -> some View {
+        @Bindable var model = model
+        let isBusy = pet.status == .working
+        return HStack(alignment: .bottom, spacing: 8) {
+            TextField("Ask \(pet.name)", text: $model.draft,
+                      prompt: Text("Ask \(pet.name)…").foregroundStyle(NotchTheme.muted), axis: .vertical)
+                .textFieldStyle(.plain).font(.system(size: 13)).foregroundStyle(NotchTheme.ink)
+                .lineLimit(1...4).focused($isTyping)
+                .onSubmit { model.sendDraft(); isTyping = true }
+                .padding(.vertical, 9)
+            Button {
+                if isBusy { model.actions.stop(pet.id) } else { model.sendDraft() }
+            } label: {
+                Image(systemName: isBusy ? "stop.fill" : "arrow.up")
+                    .font(.system(size: 12, weight: .bold)).foregroundStyle(.black)
+                    .frame(width: 26, height: 26)
+                    .background(Circle().fill(canPress(isBusy) ? Color.white : NotchTheme.muted.opacity(0.5)))
+                    .contentShape(Circle().inset(by: -4))
+            }
+            .buttonStyle(.plain).disabled(!canPress(isBusy)).padding(.bottom, 4)
+            .help(isBusy ? "Stop" : "Send").accessibilityLabel(isBusy ? "Stop" : "Send")
+        }
+        .padding(.leading, 14).padding(.trailing, 5)
+        .background(RoundedRectangle(cornerRadius: 17, style: .continuous).fill(Color(hex: 0x212124)))
+        .padding(.horizontal, 16).padding(.bottom, 14).padding(.top, 4)
+    }
+
+    private func canPress(_ isBusy: Bool) -> Bool {
+        isBusy || !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
+struct ChatLineView: View {
+    let line: NotchModel.Line
+
+    var body: some View {
+        switch line.kind {
+        case .user:
+            HStack { Spacer(minLength: 90); bubble(Color(hex: 0x303035), NotchTheme.ink) }
+        case .reply:
+            HStack { bubble(NotchTheme.cardRaised, Color(hex: 0xDADAE0)); Spacer(minLength: 60) }
+        case .tool:
+            HStack(spacing: 6) {
+                Image(systemName: "wrench.and.screwdriver").font(.system(size: 9))
+                Text(line.text).font(.system(size: 11, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(NotchTheme.muted).padding(.horizontal, 4)
+        case .error:
+            HStack(alignment: .top, spacing: 7) {
+                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).padding(.top, 2)
+                Text(line.text).font(.system(size: 12.5)).textSelection(.enabled)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(PetStatus.failed.color).padding(.horizontal, 4)
+        case .note:
+            Text(line.text).font(.system(size: 11)).foregroundStyle(NotchTheme.muted)
+        }
+    }
+
+    private func bubble(_ fill: Color, _ ink: Color) -> some View {
+        Text(MarkdownText.inline(line.text)).font(.system(size: 13)).lineSpacing(2).foregroundStyle(ink)
+            .textSelection(.enabled)
+            .padding(.horizontal, 13).padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(fill))
+    }
+}
+
+// MARK: - Activity
+
+/// Every pet's turns in one list. Live ones are on top and move; finished ones
+/// settle below and hold still.
+struct ActivityView: View {
+    let model: NotchModel
+
+    var body: some View {
+        let live = model.rows.filter { $0.endedAt == nil }
+        let rest = model.rows.filter { $0.endedAt != nil }
+        Group {
+            if model.rows.isEmpty {
+                VStack(spacing: 6) {
+                    Text("Nothing has happened yet").font(.system(size: 15, weight: .semibold)).foregroundStyle(NotchTheme.ink)
+                    Text("Every pet's work shows up here, with what it took.")
+                        .font(.system(size: 13)).foregroundStyle(NotchTheme.muted)
+                }
+                .frame(maxWidth: .infinity).frame(height: 150)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if !live.isEmpty { heading("Working now"); ForEach(live) { row($0) } }
+                        if !rest.isEmpty { heading(live.isEmpty ? "Recent" : "Earlier"); ForEach(rest) { row($0) } }
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 8)
+                }
+                .frame(height: model.expandedHeight - NotchModel.chromeHeight - 14)
+            }
+        }
+        .notchCard()
+        .animation(NotchMotion.morph, value: model.rows.map(\.id))
+    }
+
+    private func heading(_ text: String) -> some View {
+        Text(text).font(.system(size: 11)).foregroundStyle(NotchTheme.muted)
+            .padding(.horizontal, 10).frame(height: 24).accessibilityAddTraits(.isHeader)
+    }
+
+    private func row(_ row: NotchModel.Row) -> some View {
+        ActivityRowView(row: row) {
+            model.select(id: row.pet)
+            if row.status == .needsYou { model.show(.pets); model.openPet(true) } else { model.show(.chat) }
+        } fix: {
+            if let remedy = row.remedy { model.actions.fix(remedy) }
+        }
+    }
+}
+
+struct ActivityRowView: View {
+    let row: NotchModel.Row
+    let open: () -> Void
+    let fix: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        HStack(spacing: 13) {
+            ZStack {
+                if row.endedAt == nil {
+                    StatusRing(tint: NSColor(hex: row.status.hex), isTurning: row.status == .working)
+                }
+                SpriteView(slug: row.pet, state: row.endedAt == nil ? row.status.sprite : .idle, isPlaying: row.endedAt == nil)
+                    .frame(width: 26, height: 26).opacity(row.endedAt == nil ? 1 : 0.75)
+            }
+            .frame(width: 38, height: 38)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(row.petName) · \(row.provider.displayName)").font(.system(size: 12)).foregroundStyle(NotchTheme.muted)
+                Group {
+                    if row.endedAt == nil {
+                        Text("\(row.word)…").fontWeight(.semibold).foregroundStyle(NotchTheme.ink)
+                            + Text("  \(row.text)").foregroundStyle(NotchTheme.muted)
+                    } else {
+                        Text(row.text).foregroundStyle(NotchTheme.inkSoft)
+                    }
+                }
+                .font(.system(size: 14)).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if row.status != .working { StatusChip(status: row.status) }
+            if let remedy = row.remedy {
+                Button(remedy.title, action: fix).buttonStyle(PillButtonStyle())
+            }
+            TurnMeta(startedAt: row.startedAt, endedAt: row.endedAt, usage: row.usage)
+                .font(.system(size: 12)).monospacedDigit().foregroundStyle(NotchTheme.muted)
+                .lineLimit(1).frame(width: 134, alignment: .trailing)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: NotchModel.rowHeight)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(isHovering ? 0.05 : 0)))
+        .contentShape(Rectangle())
+        .onHover { isHovering = $0 }
+        .onTapGesture(perform: open)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(.default, open)
+    }
+}

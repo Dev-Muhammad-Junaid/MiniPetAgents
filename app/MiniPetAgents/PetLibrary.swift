@@ -43,6 +43,15 @@ final class InstalledPet {
         self.folderURL = folderURL
     }
 
+    /// Read once from pet.json. Going through `loadPack` for this would decode
+    /// the whole sprite sheet to learn one word.
+    lazy var displayName: String = {
+        let json = folderURL.appendingPathComponent("pet.json")
+        guard let data = try? Data(contentsOf: json),
+              let info = try? PetMetadata.decode(from: data, slug: slug) else { return slug }
+        return info.displayName
+    }()
+
     func loadPack() -> PetPack? {
         if let cached = cachedPack { return cached }
         let pack = PetPack.load(from: folderURL)

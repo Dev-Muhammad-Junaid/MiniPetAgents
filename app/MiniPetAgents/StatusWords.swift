@@ -8,6 +8,19 @@ import Foundation
 enum StatusWords {
     enum Work: String, CaseIterable {
         case thinking, reading, searching, editing, running, web, planning, delegating
+
+        var symbol: String {
+            switch self {
+            case .thinking:   return "ellipsis"
+            case .reading:    return "doc.text"
+            case .searching:  return "magnifyingglass"
+            case .editing:    return "pencil"
+            case .running:    return "terminal"
+            case .web:        return "globe"
+            case .planning:   return "list.bullet"
+            case .delegating: return "person.2"
+            }
+        }
     }
 
     static let words: [Work: [String]] = [
@@ -37,8 +50,15 @@ enum StatusWords {
 
     /// The same turn and kind of work always give the same word, so it does
     /// not flicker between redraws, and it changes when the work changes.
-    static func word(for work: Work, seed: UUID) -> String {
-        let list = words[work] ?? ["Working"]
+    static func word(for work: Work, seed: UUID) -> String { pick(words[work] ?? [], seed) }
+
+    /// One that fits beside the notch, where there is room for about ten letters.
+    static func shortWord(for work: Work, seed: UUID) -> String {
+        pick((words[work] ?? []).filter { $0.count <= 10 }, seed)
+    }
+
+    private static func pick(_ list: [String], _ seed: UUID) -> String {
+        guard !list.isEmpty else { return "Working" }
         let n = seed.uuidString.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFFFF }
         return list[n % list.count]
     }

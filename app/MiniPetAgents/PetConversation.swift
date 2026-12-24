@@ -55,6 +55,9 @@ final class PetConversation {
     private(set) var turnStartedAt: Date?
     private(set) var turnEndedAt: Date?
     private(set) var tool: (name: String, detail: String)?
+    /// What the agent has done this turn, oldest first.
+    private(set) var steps: [Step] = []
+    struct Step: Equatable { let tool: String; let detail: String }
     private(set) var usage: TurnUsage?
     private(set) var failure: String?
     /// The reply so far, before the CLI has sent the finished message.
@@ -117,6 +120,7 @@ final class PetConversation {
         turnStartedAt = Date()
         turnEndedAt = nil
         tool = nil
+        steps = []
         usage = nil
         failure = nil
         streaming = ""
@@ -247,6 +251,7 @@ final class PetConversation {
         turnStartedAt = nil
         turnEndedAt = nil
         tool = nil
+        steps = []
         usage = nil
         failure = nil
         streaming = ""
@@ -256,20 +261,22 @@ final class PetConversation {
 
     private func wire(_ s: any AgentSession) {
         // Every callback checks that it came from the current session. A
-        // process that was replaced can still deliver a last line.
-        func on(_ body: @escaping (PetConversation) -> Void) {
-            guard session === s else { return }
+        // process that was replaced can still deliver a last line. Both sides
+        // are held weakly: the session keeps these closures, so holding it
+        // here would keep every replaced session alive for good.
+        let on: (@escaping (PetConversation) -> Void) -> Void = { [weak self, weak s] body in
+            guard let self, let s, self.session === s else { return }
             body(self)
         }
-        s.onText = { [weak self] text in
-            guard self != nil else { return }
+        s.onText = { text in
             on { $0.streaming += text; $0.emit(.text(text)) }
         }
-        s.onToolUse = { [weak self] name, input in
-            guard self != nil else { return }
+        s.onToolUse = { name, input in
             on { me in
                 let summary = Self.summary(of: input)
                 me.tool = (name, summary)
+                me.steps.append(Step(tool: name, detail: summary))
+                if me.steps.count > 40 { me.steps.removeFirst() }
                 me.streaming = ""
                 if let turn = me.activityTurn {
                     ActivityStore.shared.noteTool(name, detail: summary, for: turn)
@@ -277,12 +284,10 @@ final class PetConversation {
                 me.emit(.toolUse(name: name, summary: summary))
             }
         }
-        s.onToolResult = { [weak self] summary, isError in
-            guard self != nil else { return }
+        s.onToolResult = { summary, isError in
             on { $0.emit(.toolResult(summary, isError: isError)) }
         }
-        s.onUsage = { [weak self] usage in
-            guard self != nil else { return }
+        s.onUsage = { usage in
             on { me in
                 me.usage = usage
                 // Some CLIs report usage just after they report the end.
@@ -292,16 +297,13 @@ final class PetConversation {
                 me.emit(.usage(usage))
             }
         }
-        s.onProviderCommands = { [weak self] names in
-            guard self != nil else { return }
+        s.onProviderCommands = { names in
             on { $0.commands = names; $0.emit(.commands(names)) }
         }
-        s.onError = { [weak self] text in
-            guard self != nil else { return }
+        s.onError = { text in
             on { $0.settle(.failed, message: text); $0.emit(.failed(text)) }
         }
-        s.onTurnComplete = { [weak self] in
-            guard self != nil else { return }
+        s.onTurnComplete = {
             on { me in
                 me.save()
                 // Codex and Copilot report a failure and then the end of the
@@ -311,20 +313,17 @@ final class PetConversation {
                 me.emit(.finished)
             }
         }
-        s.onPermission = { [weak self] request in
-            guard self != nil else { return }
+        s.onPermission = { request in
             on { me in
                 me.pending.append(request)
                 me.status = .needsYou
                 me.emit(.asked(request))
             }
         }
-        s.onPermissionWithdrawn = { [weak self] id in
-            guard self != nil else { return }
+        s.onPermissionWithdrawn = { id in
             on { $0.withdrawn(id) }
         }
-        s.onProcessExit = { [weak self] in
-            guard self != nil else { return }
+        s.onProcessExit = {
             on { me in
                 if me.status == .working || me.status == .needsYou {
                     me.settle(.failed, message: "\(me.provider.displayName) stopped unexpectedly.")

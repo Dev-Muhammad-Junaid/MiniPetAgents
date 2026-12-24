@@ -8,6 +8,14 @@
 
 /* Begin PBXBuildFile section */
 		A10000010000000000000001 /* LilAgentsApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000001 /* LilAgentsApp.swift */; };
+		A1000001000000000000005A /* NotchSnapshots.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000002000000000000005A /* NotchSnapshots.swift */; };
+		A10000010000000000000059 /* SettingsWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000059 /* SettingsWindow.swift */; };
+		A10000010000000000000058 /* AgentCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000058 /* AgentCheck.swift */; };
+		A10000010000000000000057 /* NotchSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000057 /* NotchSupport.swift */; };
+		A10000010000000000000056 /* NotchChat.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000056 /* NotchChat.swift */; };
+		A10000010000000000000055 /* NotchViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000055 /* NotchViews.swift */; };
+		A10000010000000000000054 /* NotchParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000054 /* NotchParts.swift */; };
+		A10000010000000000000053 /* NotchModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000053 /* NotchModel.swift */; };
 		A10000010000000000000052 /* PetConversation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000052 /* PetConversation.swift */; };
 		A10000010000000000000051 /* CarouselPhysics.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000051 /* CarouselPhysics.swift */; };
 		A10000010000000000000050 /* StatusWords.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000050 /* StatusWords.swift */; };
@@ -17,7 +25,6 @@
 		A1000001000000000000004C /* NotchTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000002000000000000004C /* NotchTheme.swift */; };
 		A1000001000000000000004B /* NotchDemoData.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000002000000000000004B /* NotchDemoData.swift */; };
 		A1000001000000000000004A /* ActivityStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000002000000000000004A /* ActivityStore.swift */; };
-		A10000010000000000000049 /* NotchShelfView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000049 /* NotchShelfView.swift */; };
 		A10000010000000000000048 /* NotchCommandCentre.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000048 /* NotchCommandCentre.swift */; };
 		A10000010000000000000005 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000007 /* Assets.xcassets */; };
 		A10000010000000000000010 /* Sounds in Resources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000010 /* Sounds */; };
@@ -48,6 +55,14 @@
 
 /* Begin PBXFileReference section */
 		A10000020000000000000001 /* LilAgentsApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LilAgentsApp.swift; sourceTree = "<group>"; };
+		A1000002000000000000005A /* NotchSnapshots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchSnapshots.swift; sourceTree = "<group>"; };
+		A10000020000000000000059 /* SettingsWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsWindow.swift; sourceTree = "<group>"; };
+		A10000020000000000000058 /* AgentCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentCheck.swift; sourceTree = "<group>"; };
+		A10000020000000000000057 /* NotchSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchSupport.swift; sourceTree = "<group>"; };
+		A10000020000000000000056 /* NotchChat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchChat.swift; sourceTree = "<group>"; };
+		A10000020000000000000055 /* NotchViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchViews.swift; sourceTree = "<group>"; };
+		A10000020000000000000054 /* NotchParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchParts.swift; sourceTree = "<group>"; };
+		A10000020000000000000053 /* NotchModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchModel.swift; sourceTree = "<group>"; };
 		A10000020000000000000052 /* PetConversation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PetConversation.swift; sourceTree = "<group>"; };
 		A10000020000000000000051 /* CarouselPhysics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarouselPhysics.swift; sourceTree = "<group>"; };
 		A10000020000000000000050 /* StatusWords.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusWords.swift; sourceTree = "<group>"; };
@@ -57,7 +72,6 @@
 		A1000002000000000000004C /* NotchTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchTheme.swift; sourceTree = "<group>"; };
 		A1000002000000000000004B /* NotchDemoData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchDemoData.swift; sourceTree = "<group>"; };
 		A1000002000000000000004A /* ActivityStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityStore.swift; sourceTree = "<group>"; };
-		A10000020000000000000049 /* NotchShelfView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchShelfView.swift; sourceTree = "<group>"; };
 		A10000020000000000000048 /* NotchCommandCentre.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchCommandCentre.swift; sourceTree = "<group>"; };
 		A10000020000000000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A10000020000000000000004 /* MiniPetAgents.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MiniPetAgents.entitlements; sourceTree = "<group>"; };
@@ -112,6 +126,14 @@
 			isa = PBXGroup;
 			children = (
 				A10000020000000000000001 /* LilAgentsApp.swift */,
+				A1000002000000000000005A /* NotchSnapshots.swift */,
+				A10000020000000000000059 /* SettingsWindow.swift */,
+				A10000020000000000000058 /* AgentCheck.swift */,
+				A10000020000000000000057 /* NotchSupport.swift */,
+				A10000020000000000000056 /* NotchChat.swift */,
+				A10000020000000000000055 /* NotchViews.swift */,
+				A10000020000000000000054 /* NotchParts.swift */,
+				A10000020000000000000053 /* NotchModel.swift */,
 				A10000020000000000000052 /* PetConversation.swift */,
 				A10000020000000000000051 /* CarouselPhysics.swift */,
 				A10000020000000000000050 /* StatusWords.swift */,
@@ -121,7 +143,6 @@
 				A1000002000000000000004C /* NotchTheme.swift */,
 				A1000002000000000000004B /* NotchDemoData.swift */,
 				A1000002000000000000004A /* ActivityStore.swift */,
-				A10000020000000000000049 /* NotchShelfView.swift */,
 				A10000020000000000000048 /* NotchCommandCentre.swift */,
 				A10000020000000000000025 /* LilAgentsController.swift */,
 				A10000020000000000000024 /* WalkerCharacter.swift */,
@@ -238,6 +259,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000010000000000000001 /* LilAgentsApp.swift in Sources */,
+				A1000001000000000000005A /* NotchSnapshots.swift in Sources */,
+				A10000010000000000000059 /* SettingsWindow.swift in Sources */,
+				A10000010000000000000058 /* AgentCheck.swift in Sources */,
+				A10000010000000000000057 /* NotchSupport.swift in Sources */,
+				A10000010000000000000056 /* NotchChat.swift in Sources */,
+				A10000010000000000000055 /* NotchViews.swift in Sources */,
+				A10000010000000000000054 /* NotchParts.swift in Sources */,
+				A10000010000000000000053 /* NotchModel.swift in Sources */,
 				A10000010000000000000052 /* PetConversation.swift in Sources */,
 				A10000010000000000000051 /* CarouselPhysics.swift in Sources */,
 				A10000010000000000000050 /* StatusWords.swift in Sources */,
@@ -247,7 +276,6 @@
 				A1000001000000000000004C /* NotchTheme.swift in Sources */,
 				A1000001000000000000004B /* NotchDemoData.swift in Sources */,
 				A1000001000000000000004A /* ActivityStore.swift in Sources */,
-				A10000010000000000000049 /* NotchShelfView.swift in Sources */,
 				A10000010000000000000048 /* NotchCommandCentre.swift in Sources */,
 				A10000010000000000000025 /* LilAgentsController.swift in Sources */,
 				A10000010000000000000024 /* WalkerCharacter.swift in Sources */,
