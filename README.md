@@ -45,8 +45,8 @@ where you can pick it up and throw it.
 
 ## Sessions you started somewhere else
 
-The app asks Claude Code what is running (`claude agents --json`), and only when
-one of its sessions has changed.
+The app asks Claude Code what is running (`claude agents --json`) when it
+starts, when you open the notch, and when one of its sessions has changed.
 
 To answer questions from the notch, turn on **Settings › Agents › Answer them
 from the notch**. That adds a small [plugin](app/MiniPetAgents/ClaudePlugin/plugin)
@@ -60,7 +60,7 @@ to Claude Code, and turning it off removes it again.
 ## Install
 
 There is no download yet, so build it yourself. You need macOS 14 or later and
-Xcode 16 or later.
+Xcode. It is built with Xcode 27.3; older versions are untested.
 
 ```bash
 git clone https://github.com/Dev-Muhammad-Junaid/MiniPetAgents.git
