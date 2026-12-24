@@ -20,13 +20,16 @@ import re
 import shutil
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "app" / "MiniPetAgents"
 
 # Every distinct argv shape the app builds, per provider. `help` is the
-# subcommand path whose --help must list the flags in `flags`.
+# subcommand path whose --help must list the flags in `flags`. A CLI can take a
+# flag its --help never lists; those go in `hidden` and are tried instead.
+# `live` is how the app starts a pet nobody has changed: asking first, no model.
 PROVIDERS = {
     "claude": {
         "binary": "claude",
@@ -34,11 +37,15 @@ PROVIDERS = {
         "variants": [
             {"name": "turn", "help": [], "flags": [
                 "-p", "--output-format", "--input-format", "--verbose",
-                "--dangerously-skip-permissions", "--model"]},
+                "--include-partial-messages", "--permission-mode",
+                "--dangerously-skip-permissions", "--model"],
+             "hidden": ["--permission-prompt-tool"]},
         ],
         "live": {
             "args": ["-p", "--output-format", "stream-json", "--input-format",
-                     "stream-json", "--verbose", "--dangerously-skip-permissions"],
+                     "stream-json", "--verbose", "--include-partial-messages",
+                     "--permission-mode", "default",
+                     "--permission-prompt-tool", "stdio"],
             "stdin": json.dumps({"type": "user", "message": {"role": "user",
                      "content": [{"type": "text", "text": "reply with exactly: OK"}]}}) + "\n",
         },
@@ -53,7 +60,7 @@ PROVIDERS = {
                 "--json", "--skip-git-repo-check", "-c", "--model"]},
         ],
         "live": {"args": ["exec", "--json", "--skip-git-repo-check",
-                          "-c", 'sandbox_mode="workspace-write"',
+                          "-c", 'sandbox_mode="read-only"',
                           "reply with exactly: OK"], "stdin": ""},
     },
     "copilot": {
@@ -61,20 +68,22 @@ PROVIDERS = {
         "source": "CopilotSession.swift",
         "variants": [
             {"name": "turn", "help": [], "flags": [
-                "-p", "--continue", "--output-format", "-s", "--allow-all", "--model"]},
+                "-p", "--resume", "--output-format", "-s", "--allow-tool",
+                "--allow-all", "--model"]},
         ],
-        "live": {"args": ["-p", "reply with exactly: OK",
-                          "--output-format", "json", "--allow-all"], "stdin": ""},
+        "live": {"args": ["-p", "reply with exactly: OK", f"--resume={uuid.uuid4()}",
+                          "--output-format", "json"], "stdin": ""},
     },
     "cursor": {
         "binary": "cursor-agent",
         "source": "CursorSession.swift",
         "variants": [
             {"name": "turn", "help": [], "flags": [
-                "-p", "--output-format", "--force", "--resume", "--model"]},
+                "-p", "--output-format", "--mode", "--force", "--sandbox",
+                "--resume", "--model"]},
             {"name": "model list", "help": [], "flags": ["--list-models"]},
         ],
-        "live": {"args": ["-p", "--output-format", "stream-json", "--force",
+        "live": {"args": ["-p", "--output-format", "stream-json", "--mode", "ask",
                           "reply with exactly: OK"], "stdin": ""},
     },
     # Implemented but hidden in the UI (see AgentProvider.selectableCases).
@@ -89,7 +98,8 @@ PROVIDERS = {
     },
 }
 
-FLAG_RE = re.compile(r'"(--?[a-zA-Z][a-zA-Z0-9-]*)"')
+# "--flag" on its own, or the front of "--flag=value".
+FLAG_RE = re.compile(r'"(--?[a-zA-Z][a-zA-Z0-9-]*)["=]')
 
 
 def run(cmd, stdin="", timeout=90):
@@ -133,11 +143,19 @@ def declared_flags(source_file):
     # Only the argv-building region: from the first `var args` to `proc.arguments`.
     m = re.search(r"var args[\s\S]*?proc\.arguments = args", text)
     region = m.group(0) if m else text
+    # A comment can name a flag the app no longer passes.
+    region = re.sub(r"^\s*//.*", "", region, flags=re.M)
     return {f for f in FLAG_RE.findall(region)}
 
 
+def takes_hidden(binary, flag):
+    """Pass a flag without its value. A CLI that knows it asks for the value and
+    one that doesn't rejects the flag; either way nothing is sent."""
+    return "argument missing" in run([binary, "-p", flag])[1]
+
+
 def check_contract(name, spec):
-    """Every flag the app passes must appear in --help for that subcommand path."""
+    """The CLI must take every flag the app passes, on that subcommand path."""
     results = []
     binary = shutil.which(spec["binary"])
     if not binary:
@@ -145,7 +163,7 @@ def check_contract(name, spec):
 
     # Drift guard: a flag added in Swift but not listed here means this test
     # has gone stale and is no longer covering the real invocation.
-    listed = {f for v in spec["variants"] for f in v["flags"]}
+    listed = {f for v in spec["variants"] for f in v["flags"] + v.get("hidden", [])}
     actual = declared_flags(spec["source"])
     undeclared = actual - listed
     if undeclared:
@@ -159,12 +177,14 @@ def check_contract(name, spec):
                             f"`{' '.join([spec['binary']] + v['help'])} --help` failed (rc={rc})"))
             continue
         missing = [f for f in v["flags"] if not re.search(rf"(?<![\w-]){re.escape(f)}(?![\w-])", help_text)]
+        hidden = v.get("hidden", [])
+        missing += [f for f in hidden if not takes_hidden(binary, f)]
         if missing:
             results.append((name, v["name"], "FAIL",
                             f"CLI no longer accepts {missing} on `{' '.join([spec['binary']] + v['help']) or spec['binary']}`"))
         else:
             results.append((name, v["name"], "PASS",
-                            f"{len(v['flags'])} flags accepted"))
+                            f"{len(v['flags'] + hidden)} flags accepted"))
     return results
 
 
@@ -179,7 +199,9 @@ def check_live(name, spec):
         return (name, "live", "FAIL", "CLI tried to render an interactive TUI")
     if "unexpected argument" in out or "unknown option" in out.lower():
         return (name, "live", "FAIL", out.strip().splitlines()[0][:100])
-    if looks_like_auth(out) and "OK" not in out:
+    # The whole word: a signed-out Copilot talks about GITHUB_TOKEN.
+    replied = rc == 0 and re.search(r"\bOK\b", out)
+    if looks_like_auth(out) and not replied:
         # Being signed out is the operator's problem, not a code regression —
         # but the app still has to *recognise* it, or the pet shows a raw
         # stderr dump instead of a sign-in hint.
@@ -189,7 +211,7 @@ def check_live(name, spec):
         return (name, "live", "FAIL",
                 "auth error the app does NOT recognise — add wording to "
                 f"authFailureMarkers: {out.strip().splitlines()[0][:70]}")
-    if "OK" in out:
+    if replied:
         return (name, "live", "PASS", "round trip returned a reply")
     return (name, "live", "FAIL", f"rc={rc}, no reply found: {out.strip()[:100]}")
 
