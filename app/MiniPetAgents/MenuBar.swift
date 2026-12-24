@@ -30,7 +30,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     private func updateIcon() {
-        let count = waiting.count
+        let count = waiting.count + SessionWatcher.shared.visible().filter { $0.status == .needsYou }.count
         item.button?.image = Self.icon(needsYou: count > 0)
         item.button?.setAccessibilityLabel(count == 0 ? "Mini Pet Agents"
             : "Mini Pet Agents, \(count) pet\(count == 1 ? "" : "s") waiting for you")

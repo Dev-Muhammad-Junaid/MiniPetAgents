@@ -64,6 +64,15 @@ enum NotchSnapshots {
         shot("18-mid-swipe") { $0.move { $0.drag(points: -41, dt: 0.016) } }
         shot("19-chat-empty", front: 4) { $0.show(.chat) }
         shot("20-pet-failed", front: 3) { $0.openPet(true) }
+        shot("22-elsewhere") { m in
+            var s = SessionWatcher.Session(id: "elsewhere", folder: NSHomeDirectory() + "/Projects/shop", host: .init(name: "Terminal", pid: 0), look: "iris")
+            s.status = .working
+            s.startedAt = Date(timeIntervalSinceNow: -74)
+            s.steps = [.init(tool: "Read", detail: "Cart.tsx"), .init(tool: "Edit", detail: "Cart.tsx"), .init(tool: "Bash", detail: "npm test")]
+            m.setPets(m.pets + [NotchModel.pet(from: s)], front: s.id)
+            m.bringToFront(s.id)
+            m.openPet(true)
+        }
         shot("21-welcome") { m in
             m.greeting = Welcome.greeting(for: Welcome.pairs(for: [.claude, .codex, .cursor]), found: [.claude, .codex, .cursor])
         }

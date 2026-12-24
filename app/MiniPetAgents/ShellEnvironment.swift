@@ -78,6 +78,7 @@ class ShellEnvironment {
             env["PATH"] = (missingPaths + [currentPath]).joined(separator: ":")
         }
         env["TERM"] = "dumb"
+        env["MINIPETAGENTS"] = "1"  // Tells the Claude Code plugin to stay quiet.
         return env
     }
 

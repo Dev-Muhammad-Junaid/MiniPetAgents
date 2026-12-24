@@ -41,7 +41,16 @@ final class NotchModel {
         var startedAt: Date?
         var endedAt: Date?
         var usage: TurnUsage?
+        /// Whose sprites to play, when that is not its own pack.
+        var look: String?
+        /// Set for a session started outside this app.
+        var elsewhere: Elsewhere?
+
+        var sprite: String { look ?? id }
     }
+
+    /// `app` is nil when it runs where no window can be brought forward.
+    struct Elsewhere: Equatable { let app: String? }
 
     struct Step: Equatable {
         let work: StatusWords.Work
@@ -56,10 +65,11 @@ final class NotchModel {
         var status: PetStatus
         var word = ""
         var text: String
-        var startedAt: Date
+        var startedAt: Date?
         var endedAt: Date?
         var usage: TurnUsage?
         var remedy: ActivityStore.Remedy?
+        var look: String?
     }
 
     struct Line: Identifiable, Equatable {
@@ -106,6 +116,8 @@ final class NotchModel {
         var animate: (Perch?, @escaping () -> Void) -> Void = { $1() }
         var send: (String, String) -> Void = { _, _ in }
         var stop: (String) -> Void = { _ in }
+        /// Bring the app a session runs in to the front.
+        var goTo: (String) -> Void = { _ in }
         var newChat: (String) -> Void = { _ in }
         var decide: (Ask, PermissionDecision) -> Void = { _, _ in }
         var fix: (ActivityStore.Remedy) -> Void = { _ in }
@@ -335,6 +347,33 @@ final class NotchModel {
                        return Step(work: work, text: plainly(work, $0.detail))
                    },
                    startedAt: talk.turnStartedAt, endedAt: talk.turnEndedAt, usage: talk.usage)
+    }
+
+    static func pet(from s: SessionWatcher.Session) -> Pet {
+        let work = StatusWords.work(forTool: s.steps.last?.tool), word: String, caption: String
+        let doing = s.steps.last.map { plainly(work, $0.detail) }
+        switch s.status {
+        case .working:  (word, caption) = (StatusWords.word(for: work, seed: s.turn), doing ?? "Working \(s.place)")
+        case .needsYou: (word, caption) = ("Needs you", "Waiting \(s.place)")
+        case .done:     (word, caption) = ("Done", s.lastWords ?? "Finished \(s.place)")
+        case .failed:   (word, caption) = ("Failed", s.lastWords ?? "Stopped \(s.place)")
+        default:        (word, caption) = ("Ready", "Open \(s.place)")
+        }
+        let home = NSHomeDirectory()
+        return Pet(id: s.id, name: s.name, provider: .claude,
+                   folder: s.folder == home ? "~" : s.folder.replacingOccurrences(of: home + "/", with: "~/"),
+                   status: s.status, word: word,
+                   shortWord: s.status == .working ? StatusWords.shortWord(for: work, seed: s.turn) : word, caption: caption,
+                   steps: s.steps.map { let w = StatusWords.work(forTool: $0.tool); return Step(work: w, text: plainly(w, $0.detail)) },
+                   startedAt: s.startedAt, endedAt: s.endedAt, look: s.look, elsewhere: .init(app: s.host?.name))
+    }
+
+    /// Only what is going on now. What a session did before is its own record.
+    static func row(from s: SessionWatcher.Session) -> Row? {
+        guard s.status == .working || s.status == .needsYou else { return nil }
+        let p = pet(from: s)
+        return Row(id: s.id, pet: s.id, petName: s.name, provider: .claude, status: s.status, word: p.word,
+                   text: p.caption, startedAt: s.startedAt, look: s.look)
     }
 
     static func describe(_ talk: PetConversation) -> (word: String, caption: String) {

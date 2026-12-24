@@ -70,7 +70,7 @@ final class AgentCheck {
     }
 
     @MainActor
-    private static func find(_ provider: AgentProvider) async -> String? {
+    static func find(_ provider: AgentProvider) async -> String? {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         for name in provider.binaryCandidates {
             let places = ["\(home)/.local/bin/\(name)", "/opt/homebrew/bin/\(name)", "/usr/local/bin/\(name)"]

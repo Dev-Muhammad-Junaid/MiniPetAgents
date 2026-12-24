@@ -362,6 +362,20 @@ private struct AgentSettings: View {
     let controller: PetAgentsController?
     private let check = AgentCheck.shared
     @State private var standard = AgentProvider.current
+    @State private var watches = NotchSettings.watchesSessions
+    @State private var answers = NotchSettings.answersSessions
+    @State private var isChanging = false
+    @State private var problem: String?
+
+    /// Only shown as on once Claude Code has really taken the plugin.
+    private func setAnswers(_ isOn: Bool) {
+        (isChanging, problem) = (true, nil)
+        Task { @MainActor in
+            problem = await ClaudePlugin.set(isOn)
+            if problem == nil { answers = isOn; NotchSettings.answersSessions = isOn }
+            isChanging = false
+        }
+    }
 
     var body: some View {
         Form {
@@ -375,10 +389,21 @@ private struct AgentSettings: View {
                     ForEach(AgentProvider.selectableCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
             } footer: { Text("Any pet can be given a different agent on the Pets page.") }
+            Section {
+                Toggle("Show Claude sessions from other apps", isOn: $watches)
+                Toggle(isOn: Binding(get: { answers }, set: setAnswers)) {
+                    Text("Answer them from the notch")
+                    Text(problem ?? (isChanging ? "Asking Claude Code…" : "Adds a small plugin to Claude Code. Turning this off removes it."))
+                }
+                .disabled(!watches || isChanging)
+            } header: { Text("Started elsewhere") } footer: {
+                Text("A session in your terminal, editor or the Claude app gets a pet while it works. Its questions still appear there too, and the first answer counts. Sessions already open pick up the plugin when they restart.")
+            }
             Button("Check again") { check.run() }
         }
         .formStyle(.grouped)
         .onChange(of: standard) { AgentProvider.current = standard; controller?.defaultProviderChanged() }
+        .onChange(of: watches) { NotchSettings.watchesSessions = watches }
     }
 }
 

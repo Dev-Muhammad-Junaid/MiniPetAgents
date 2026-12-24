@@ -40,6 +40,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.setActivationPolicy(.prohibited)
             FeatureSelfTest.run()
         }
+        if CommandLine.arguments.contains("--self-test-sessions") { exit(SessionSelfTest.runLive()) }
         if CommandLine.arguments.contains("--self-test-edges") {
             NSApp.setActivationPolicy(.prohibited)
             let args = CommandLine.arguments

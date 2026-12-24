@@ -9,6 +9,11 @@ enum Welcome {
 
     static var folder: URL? { Bundle.main.url(forResource: "StarterPets", withExtension: nil) }
 
+    /// The bundled copy, for a pet that is not installed.
+    static func folder(of slug: String) -> URL? {
+        starters.contains(slug) ? folder?.appendingPathComponent(slug) : nil
+    }
+
     static var missing: [String] {
         starters.filter { PetLibrary.shared.pet(slug: $0) == nil }
     }

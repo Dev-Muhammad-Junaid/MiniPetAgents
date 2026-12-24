@@ -78,7 +78,7 @@ struct RestingView: View {
         HStack(spacing: 0) {
             HStack(spacing: 8) {
                 if let pet = model.spokesPet {
-                    SpriteView(slug: pet.id, state: pet.status.sprite)
+                    SpriteView(slug: pet.sprite, state: pet.status.sprite)
                         .frame(width: Self.petSize, height: Self.petSize)
                         .opacity(model.flight == nil ? 1 : 0)
                     if pet.status != .idle {
@@ -371,7 +371,7 @@ struct CarouselView: View {
         Button {
             if isFront { model.openPet(!model.isPetOpen) } else { model.select(index) }
         } label: {
-            SpriteView(slug: pet.id, state: pet.status.sprite)
+            SpriteView(slug: pet.sprite, state: pet.status.sprite)
                 .frame(width: NotchTheme.heroSize, height: NotchTheme.heroSize)
                 .contentShape(Rectangle())
         }
@@ -448,7 +448,7 @@ struct PetDetail: View {
         HStack(spacing: 20) {
             ZStack {
                 StatusRing(tint: NSColor(hex: pet.status.hex), isTurning: pet.status == .working)
-                SpriteView(slug: pet.id, state: pet.status.sprite).frame(width: 72, height: 72)
+                SpriteView(slug: pet.sprite, state: pet.status.sprite).frame(width: 72, height: 72)
             }
             .frame(width: 92, height: 92)
             VStack(alignment: .leading, spacing: 6) {
@@ -466,8 +466,14 @@ struct PetDetail: View {
             .accessibilityElement(children: .combine)
             if !pet.steps.isEmpty { StepTrail(steps: pet.steps).frame(width: 196) }
             VStack(spacing: 8) {
-                Button("Open chat") { model.show(.chat) }.buttonStyle(PillButtonStyle(kind: .primary))
-                if pet.status == .working {
+                if let elsewhere = pet.elsewhere {
+                    if let app = elsewhere.app {
+                        Button("Go to \(app)") { model.actions.goTo(pet.id) }.buttonStyle(PillButtonStyle(kind: .primary))
+                    }
+                } else {
+                    Button("Open chat") { model.show(.chat) }.buttonStyle(PillButtonStyle(kind: .primary))
+                }
+                if pet.status == .working, pet.elsewhere == nil {
                     Button("Stop") { model.actions.stop(pet.id) }.buttonStyle(PillButtonStyle())
                 }
             }

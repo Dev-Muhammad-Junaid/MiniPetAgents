@@ -183,24 +183,8 @@ class ClaudeSession: AgentSession {
     }
 
     func answer(_ request: PermissionRequest, _ decision: PermissionDecision) {
-        var reply: [String: Any]
-        switch decision {
-        case .allow:
-            reply = ["behavior": "allow", "updatedInput": request.input]
-        case .allowForChat:
-            reply = ["behavior": "allow", "updatedInput": request.input]
-            // Keep the CLI's own suggestion, but only for this chat. Nothing is
-            // written to the user's settings.
-            let rules = request.suggestions.map { $0.merging(["destination": "session"]) { _, new in new } }
-            if !rules.isEmpty { reply["updatedPermissions"] = rules }
-        case .answer(let answers):
-            reply = ["behavior": "allow",
-                     "updatedInput": request.input.merging(["answers": answers]) { _, new in new }]
-        case .deny:
-            reply = ["behavior": "deny", "message": "The user said no."]
-        }
         write(["type": "control_response",
-               "response": ["subtype": "success", "request_id": request.id, "response": reply] as [String: Any]])
+               "response": ["subtype": "success", "request_id": request.id, "response": request.reply(decision)] as [String: Any]])
     }
 
     /// Cancel the turn and keep the conversation. This used to restart the

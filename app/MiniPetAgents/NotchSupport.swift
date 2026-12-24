@@ -27,6 +27,18 @@ enum NotchSettings {
         set { store.set(newValue, forKey: "notch.usesShortcut"); announce() }
     }
 
+    /// Claude sessions started in a terminal, an editor or the Claude app.
+    static var watchesSessions: Bool {
+        get { store.object(forKey: "sessions.watch") as? Bool ?? true }
+        set { store.set(newValue, forKey: "sessions.watch"); announce() }
+    }
+
+    /// On once the plugin is in Claude Code.
+    static var answersSessions: Bool {
+        get { store.bool(forKey: "sessions.answer") }
+        set { store.set(newValue, forKey: "sessions.answer"); announce() }
+    }
+
     private static func announce() { NotificationCenter.default.post(name: didChange, object: nil) }
 
     /// macOS keeps this, not us, so it is always read from there.

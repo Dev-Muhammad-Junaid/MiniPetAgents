@@ -412,6 +412,23 @@ struct PermissionRequest: Identifiable {
     /// Rules the CLI offers to remember, passed back untouched.
     let suggestions: [[String: Any]]
 
+    /// The answer in Claude's own words.
+    func reply(_ decision: PermissionDecision) -> [String: Any] {
+        switch decision {
+        case .allow:
+            return ["behavior": "allow", "updatedInput": input]
+        case .allowForChat:
+            // Keep the CLI's own suggestion, but only for this chat. Nothing is
+            // written to the user's settings.
+            let rules = suggestions.map { $0.merging(["destination": "session"]) { _, new in new } }
+            return ["behavior": "allow", "updatedInput": input].merging(rules.isEmpty ? [:] : ["updatedPermissions": rules]) { a, _ in a }
+        case .answer(let answers):
+            return ["behavior": "allow", "updatedInput": input.merging(["answers": answers]) { _, new in new }]
+        case .deny:
+            return ["behavior": "deny", "message": "The user said no."]
+        }
+    }
+
     init(id: String, provider: AgentProvider, tool: String, input: [String: Any],
          suggestions: [[String: Any]] = []) {
         self.id = id

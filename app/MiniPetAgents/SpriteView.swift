@@ -126,7 +126,7 @@ final class SpriteCache {
         let k = key(slug, state)
         guard strips[k] == nil else { return done() }
         waiting[k, default: []].append(done)
-        guard waiting[k]?.count == 1, let folder = PetLibrary.shared.pet(slug: slug)?.folderURL else { return }
+        guard waiting[k]?.count == 1, let folder = PetLibrary.shared.pet(slug: slug)?.folderURL ?? Welcome.folder(of: slug) else { return }
         queue.async { [weak self] in
             // A pack may leave a row out. Idle is the one every pack has.
             let rows = PetPack.rows([state, .idle], from: folder)

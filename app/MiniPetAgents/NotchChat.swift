@@ -22,11 +22,12 @@ struct ChatView: View {
             if let pet = model.front {
                 header(pet)
                 Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1).padding(.horizontal, 16)
-                if model.lines.isEmpty { greeting(pet) } else { transcript(pet) }
+                if let elsewhere = pet.elsewhere { visiting(pet, elsewhere) }
+                else if model.lines.isEmpty { greeting(pet) } else { transcript(pet) }
                 if let ask = model.frontAsk {
                     AskCard(model: model, pet: pet, ask: ask).id(ask.id)
                         .frame(height: min(model.detailHeight, 190)).padding(.horizontal, 12).padding(.bottom, 12)
-                } else {
+                } else if pet.elsewhere == nil {
                     composer(pet)
                 }
             }
@@ -39,7 +40,7 @@ struct ChatView: View {
 
     private func header(_ pet: NotchModel.Pet) -> some View {
         HStack(spacing: 12) {
-            SpriteView(slug: pet.id, state: pet.status.sprite).frame(width: 32, height: 32)
+            SpriteView(slug: pet.sprite, state: pet.status.sprite).frame(width: 32, height: 32)
                 .opacity(model.flight == nil ? 1 : 0)
                 .overlay(alignment: .bottomTrailing) {
                     Sigil(provider: pet.provider, tint: pet.status.color, size: 15).offset(x: 4, y: 3)
@@ -54,16 +55,30 @@ struct ChatView: View {
                 IconButton(symbol: "chevron.left", label: "Previous pet", size: 28) { model.step(-1) }
                 IconButton(symbol: "chevron.right", label: "Next pet", size: 28) { model.step(1) }
             }
-            IconButton(symbol: "square.and.pencil", label: "New chat", size: 28) { model.actions.newChat(pet.id) }
+            if pet.elsewhere == nil {
+                IconButton(symbol: "square.and.pencil", label: "New chat", size: 28) { model.actions.newChat(pet.id) }
+            }
         }
         .padding(.horizontal, 16).frame(height: 54)
+    }
+
+    /// A session started somewhere else. Its conversation stays there.
+    private func visiting(_ pet: NotchModel.Pet, _ elsewhere: NotchModel.Elsewhere) -> some View {
+        VStack(spacing: 14) {
+            SpriteView(slug: pet.sprite, state: pet.status.sprite).frame(width: 72, height: 72)
+            Text(pet.caption).font(.system(size: 13)).foregroundStyle(NotchTheme.inkSoft).lineLimit(3).multilineTextAlignment(.center)
+            if let app = elsewhere.app {
+                Button("Go to \(app)") { model.actions.goTo(pet.id) }.buttonStyle(PillButtonStyle(kind: .primary))
+            }
+        }
+        .padding(.horizontal, 60).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// Nothing said yet: the pet waves, and offers a few ways to begin.
     private func greeting(_ pet: NotchModel.Pet) -> some View {
         let isHome = pet.folder == "~"
         return VStack(spacing: 14) {
-            SpriteView(slug: pet.id, state: .waving).frame(width: 72, height: 72)
+            SpriteView(slug: pet.sprite, state: .waving).frame(width: 72, height: 72)
             Text(isHome ? "\(pet.name) is in your home folder. Give it a project to work in."
                         : "\(pet.name) is ready in \(pet.folder)")
                 .font(.system(size: 13)).foregroundStyle(NotchTheme.muted)
@@ -209,7 +224,7 @@ struct ActivityView: View {
     private func row(_ row: NotchModel.Row) -> some View {
         ActivityRowView(row: row) {
             model.select(id: row.pet)
-            if row.status == .needsYou { model.show(.pets); model.openPet(true) } else { model.show(.chat) }
+            if row.status == .needsYou || row.look != nil { model.show(.pets); model.openPet(true) } else { model.show(.chat) }
         } fix: {
             if let remedy = row.remedy { model.actions.fix(remedy) }
         }
@@ -228,7 +243,7 @@ struct ActivityRowView: View {
                 if row.endedAt == nil {
                     StatusRing(tint: NSColor(hex: row.status.hex), isTurning: row.status == .working)
                 }
-                SpriteView(slug: row.pet, state: row.endedAt == nil ? row.status.sprite : .idle, isPlaying: row.endedAt == nil)
+                SpriteView(slug: row.look ?? row.pet, state: row.endedAt == nil ? row.status.sprite : .idle, isPlaying: row.endedAt == nil)
                     .frame(width: 26, height: 26).opacity(row.endedAt == nil ? 1 : 0.75)
             }
             .frame(width: 38, height: 38)

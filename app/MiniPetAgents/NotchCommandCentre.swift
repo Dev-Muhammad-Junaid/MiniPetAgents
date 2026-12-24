@@ -78,6 +78,10 @@ final class NotchCommandCentre: NSObject {
             if let talk = note.object as? PetConversation { self?.noticed(talk) }
             self?.setNeedsRefresh()
         }
+        watch(SessionWatcher.didChange) { [weak self] _ in
+            SessionWatcher.shared.sessions.forEach { self?.noticed($0) }
+            self?.setNeedsRefresh()
+        }
         watch(ActivityStore.didChange) { [weak self] _ in self?.setNeedsRefresh() }
         watch(PlanMeter.didChange) { [weak self] _ in self?.setNeedsRefresh() }
         watch(PetLibrary.didChange) { [weak self] _ in
@@ -95,6 +99,7 @@ final class NotchCommandCentre: NSObject {
 
     private func settingsChanged() {
         stages.timing.openDelay = NotchSettings.hoverDelay
+        SessionWatcher.shared.start()
         if NotchSettings.usesShortcut { hotKey.enable() } else { hotKey.disable() }
     }
 
@@ -206,7 +211,7 @@ final class NotchCommandCentre: NSObject {
     /// it has to be drawn at the old spot to be seen leaving it.
     private func depart(for next: NotchModel.Perch?) {
         guard !Self.reduceMotion, panel?.isVisible == true, let here = model.perch, let next, next != here,
-              let pet = model.front?.id else { return }
+              let pet = model.front?.sprite else { return }
         flights += 1
         let id = flights
         model.flight = .init(id: id, pet: pet, state: next.x > here.x ? .runRight : .runLeft)
@@ -234,10 +239,11 @@ final class NotchCommandCentre: NSObject {
 
     private func appear() {
         let panel = panel ?? makePanel()
+        SessionWatcher.shared.look()
         refresh()
         if let pet = model.spokesPet {
             // What this pet may need in the next second.
-            for state in [pet.status.sprite, .runRight, .runLeft] { SpriteCache.shared.request(slug: pet.id, state: state) }
+            for state in [pet.status.sprite, .runRight, .runLeft] { SpriteCache.shared.request(slug: pet.sprite, state: state) }
         }
         panel.setFrame(frame(for: model.geometry), display: true)
         panel.orderFrontRegardless()
@@ -265,8 +271,8 @@ final class NotchCommandCentre: NSObject {
 
     /// Seen is seen: once the panel closes, a finished pet goes back to ready.
     private func leftPanel() {
-        guard !model.isDemo, let id = model.front?.id else { return }
-        PetConversation.of(id).acknowledge()
+        guard !model.isDemo, let front = model.front else { return }
+        if front.elsewhere == nil { PetConversation.of(front.id).acknowledge() } else { SessionWatcher.shared.acknowledge(front.id) }
     }
 
     private func schedule() {
@@ -432,7 +438,7 @@ final class NotchCommandCentre: NSObject {
             case ",": model.actions.settings(); return true
             case "w": dismiss(); return true
             case "n" where model.mode == .chat:
-                if let id = model.front?.id { model.actions.newChat(id) }
+                if let front = model.front, front.elsewhere == nil { model.actions.newChat(front.id) }
                 return true
             default: return false
             }
@@ -480,16 +486,17 @@ final class NotchCommandCentre: NSObject {
             // A pet is in the notch or out on the desktop, never both, unless
             // it needs an answer: this is where answers are given.
             let here = installed.filter { !out.contains($0.slug) || !PetConversation.of($0.slug).pending.isEmpty }
-            model.setPets(here.map(NotchModel.pet(from:)), front: front)
+            let elsewhere = SessionWatcher.shared.visible()
+            model.setPets(here.map { NotchModel.pet(from: $0) } + elsewhere.map { NotchModel.pet(from: $0) }, front: front)
             model.awayCount = installed.count - here.count
             let names = Dictionary(uniqueKeysWithValues: installed.map { ($0.slug, $0.displayName) })
-            set(\.rows, ActivityStore.shared.records.prefix(40).map { NotchModel.row(from: $0, names: names) })
+            set(\.rows, elsewhere.compactMap { NotchModel.row(from: $0) } + ActivityStore.shared.records.prefix(40).map { NotchModel.row(from: $0, names: names) })
             set(\.totals, ActivityStore.shared.totals())
             set(\.plan, PlanMeter.shared.claude)
             model.asks = installed.flatMap { pet in
                 PetConversation.of(pet.slug).pending.map { NotchModel.Ask(pet: pet.slug, request: $0) }
-            }
-            set(\.lines, model.front.map { NotchModel.lines(from: PetConversation.of($0.id)) } ?? [])
+            } + SessionWatcher.shared.held.map { NotchModel.Ask(pet: $0.session, request: $0.request) }
+            set(\.lines, model.front.map { $0.elsewhere == nil ? NotchModel.lines(from: PetConversation.of($0.id)) : [] } ?? [])
         }
         updateHold()
     }
@@ -499,23 +506,40 @@ final class NotchCommandCentre: NSObject {
         if model[keyPath: path] != value { model[keyPath: path] = value }
     }
 
-    /// A pet changed. Decide whether that is worth opening the shelf for.
     private func noticed(_ talk: PetConversation) {
-        let before = lastStatus[talk.slug] ?? .idle
-        lastStatus[talk.slug] = talk.status
-        guard before != talk.status, !model.isDemo else { return }
-        switch talk.status {
+        let isOut = controller?.characters.contains { $0.petSlug == talk.slug } == true
+        noticed(talk.slug, talk.status, isSeen: isWatching(talk.slug), chimes: !isOut)
+    }
+
+    private func noticed(_ session: SessionWatcher.Session) {
+        // Someone with that app in front of them needs no telling.
+        let isInFront = session.host.map { $0.pid == NSWorkspace.shared.frontmostApplication?.processIdentifier } ?? false
+        let isAsking = SessionWatcher.shared.held.contains { $0.session == session.id }
+        if isInFront, !isAsking {
+            let before = lastStatus.updateValue(session.status, forKey: session.id)
+            if before != session.status { NotificationCenter.default.post(name: Self.attentionChanged, object: nil) }
+        } else {
+            noticed(session.id, session.status, isSeen: isWatching(session.id))
+        }
+    }
+
+    /// Something changed. Decide whether that is worth opening the shelf for.
+    private func noticed(_ id: String, _ status: PetStatus, isSeen: Bool, chimes: Bool = true) {
+        let before = lastStatus[id] ?? .idle
+        lastStatus[id] = status
+        guard before != status, !model.isDemo else { return }
+        switch status {
         case .needsYou:
-            announce(talk, for: 8)
+            announce(id, status, for: 8)
             Chime.play(.attention)
         case .done, .failed:
             // Someone reading that pet's chat already knows.
-            guard before == .working || before == .needsYou, !isWatching(talk.slug) else { return }
-            announce(talk, for: 4)
-            if controller?.characters.contains(where: { $0.petSlug == talk.slug }) != true { Chime.play(.done) }
+            guard before == .working || before == .needsYou, !isSeen else { return }
+            announce(id, status, for: 4)
+            if chimes { Chime.play(.done) }
         default:
             // Answered or restarted: nothing left to announce.
-            if model.notice?.pet == talk.slug {
+            if model.notice?.pet == id {
                 model.notice = nil
                 stages.clearAlert(at: now())
                 apply()
@@ -532,9 +556,9 @@ final class NotchCommandCentre: NSObject {
         return controller?.characters.first { $0.petSlug == slug }?.isIdleForPopover ?? false
     }
 
-    private func announce(_ talk: PetConversation, for seconds: TimeInterval) {
+    private func announce(_ id: String, _ status: PetStatus, for seconds: TimeInterval) {
         guard stages.stage != .expanded, NotchSettings.opensForNews else { return }
-        model.notice = .init(pet: talk.slug, status: talk.status)
+        model.notice = .init(pet: id, status: status)
         stages.alert(until: now() + seconds)
         apply()
     }
@@ -562,6 +586,10 @@ final class NotchCommandCentre: NSObject {
             guard self?.model.isDemo == false else { return }
             PetConversation.of(slug).stop()
         }
+        model.actions.goTo = { [weak self] id in
+            self?.dismiss()
+            SessionWatcher.shared.goTo(id)
+        }
         model.actions.newChat = { [weak self] slug in
             guard self?.model.isDemo == false else { return }
             PetConversation.of(slug).startNew()
@@ -569,7 +597,9 @@ final class NotchCommandCentre: NSObject {
         model.actions.decide = { [weak self] ask, decision in
             guard let self else { return }
             if self.model.isDemo { NotchDemoData.answered(); self.refresh(); self.layoutChanged() }
-            else { PetConversation.of(ask.pet).answer(ask.request.id, decision) }
+            else if SessionWatcher.shared.held.contains(where: { $0.request.id == ask.request.id }) {
+                SessionWatcher.shared.answer(ask.request.id, decision)
+            } else { PetConversation.of(ask.pet).answer(ask.request.id, decision) }
         }
         model.actions.fix = { remedy in
             if case .signIn(let provider) = remedy { SignIn.start(provider) }
