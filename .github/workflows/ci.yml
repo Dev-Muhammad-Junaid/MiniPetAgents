@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, "feat/**"]
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request replaces the run in flight.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    # Naming bash turns on pipefail, so `| tee` cannot hide a failed self-test.
+    shell: bash
+
+jobs:
+  build-and-self-test:
+    name: Build and self-test
+    # The hosted image with Xcode 27. It keeps every 27.x installed. GitHub is
+    # short of these Macs and drops a job that has waited 15 minutes for one.
+    # That isn't a broken build, so re-run it:
+    # https://github.com/actions/runner-images/issues/15291
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+      APP: build/Build/Products/Debug/Mini Pet Agents.app
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Show toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+
+      # No signing settings on purpose: a fresh clone has no team either, so
+      # this also proves "Sign to Run Locally" works out of the box.
+      - name: Build
+        run: >-
+          xcodebuild
+          -project app/MiniPetAgents.xcodeproj
+          -scheme MiniPetAgents
+          -configuration Debug
+          -derivedDataPath build
+          build
+
+      - name: Self-test
+        id: self-test
+        # If the app ever stops knowing this flag it opens normally and never
+        # exits, so give up early instead of waiting for the job timeout.
+        timeout-minutes: 5
+        run: |
+          # A clean Mac has no pets, and the sprite checks need some.
+          mkdir -p ~/.codex/pets
+          cp -R app/MiniPetAgents/StarterPets/. ~/.codex/pets/
+
+          status=0
+          "$APP/Contents/MacOS/Mini Pet Agents" --self-test-features 2>&1 | tee self-test.log || status=$?
+
+          # Exit code 0 without this line would mean the checks never ran.
+          grep -q '^All [0-9]* feature checks passed\.$' self-test.log || status=$((status ? status : 1))
+
+          {
+            echo "### Self-test"
+            grep 'feature checks' self-test.log || echo "No result line. The app stopped early."
+            echo
+            awk '/^  [^ ]/ { section = $0; sub(/^ +/, "", section) }
+                 /^    skip / { sub(/^ +skip +/, ""); print "- Skipped *" section "*: " $0 }' self-test.log
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Upload the test log
+        # Also after a failed self-test, which is when it matters most.
+        if: ${{ !cancelled() && steps.self-test.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: self-test.log
+          archive: false
+          if-no-files-found: error
+
+      # upload-artifact drops executable bits and symlinks. ditto keeps both.
+      - name: Zip the app
+        run: ditto -c -k --keepParent "$APP" MiniPetAgents-debug.zip
+
+      - name: Upload the app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: MiniPetAgents-debug.zip
+          archive: false
+          if-no-files-found: error

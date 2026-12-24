@@ -1,7 +1,7 @@
 # Contributing
 
 Thanks for taking a look. This is a small AppKit app — no build system beyond
-Xcode, no test suite, no CI yet.
+Xcode. CI builds every pull request and runs the app's headless feature checks.
 
 ## Getting set up
 
@@ -20,11 +20,20 @@ least one AI CLI on your `PATH` to exercise anything meaningful.
 
 ## Verifying a change
 
-There are no tests, so changes get checked by running the app:
+CI does this on a clean Mac for every pull request. To run the same thing
+yourself, build and then start the app's own feature checks:
 
 ```bash
 cd app && xcodebuild -scheme MiniPetAgents -configuration Debug build
+"…/Mini Pet Agents.app/Contents/MacOS/Mini Pet Agents" --self-test-features
 ```
+
+CI tests the pets that come with the app. It has no signed-in CLIs and never
+sends a real turn, so the rest of this section is still up to you.
+
+A check that is cancelled with "The job was not acquired by Runner" means GitHub
+had no Mac free. It says nothing about your change, and a maintainer can re-run
+it.
 
 If you touched anything under `*Session.swift`, also run the provider contract
 check — it validates the arguments the app passes against each installed CLI's
