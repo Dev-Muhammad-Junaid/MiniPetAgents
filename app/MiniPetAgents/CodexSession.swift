@@ -112,8 +112,11 @@ class CodexSession: AgentSession {
         proc.standardError = errPipe
 
         proc.terminationHandler = { [weak self] p in
-            DispatchQueue.main.async {
+            // Its last words can still be on their way when it exits.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                 guard let self = self else { return }
+                // The next message may already have started another one.
+                guard self.process == nil || self.process === p else { return }
                 self.process = nil
                 // Flush remaining buffer
                 if !self.lineBuffer.isEmpty {
@@ -127,11 +130,14 @@ class CodexSession: AgentSession {
             }
         }
 
-        outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+        let outText = TextStream(), errText = TextStream()
+        outPipe.fileHandleForReading.readabilityHandler = { [weak self, weak proc] handle in
             let data = handle.availableData
             guard !data.isEmpty else { return }
-            if let text = String(data: data, encoding: .utf8) {
+            if let text = outText.add(data) {
                 DispatchQueue.main.async {
+                    // Late words from the last message are not part of this one.
+                    guard let current = self?.process, current === proc else { return }
                     self?.processOutput(text)
                 }
             }
@@ -140,7 +146,7 @@ class CodexSession: AgentSession {
         errPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             guard !data.isEmpty else { return }
-            if let text = String(data: data, encoding: .utf8) {
+            if let text = errText.add(data) {
                 DispatchQueue.main.async {
                     // A sign-in problem is not a crash — swap the raw stderr
                     // dump for something the user can act on.
@@ -203,7 +209,7 @@ class CodexSession: AgentSession {
         }
     }
 
-    private func parseLine(_ line: String) {
+    func parseLine(_ line: String) {
         guard let data = line.data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
 
@@ -222,6 +228,12 @@ class CodexSession: AgentSession {
                     let command = item["command"] as? String ?? ""
                     history.append(AgentMessage(role: .toolUse, text: "Bash: \(command)"))
                     onToolUse?("Bash", ["command": command])
+                } else if itemType == "mcp_tool_call" || itemType == "web_search" {
+                    let isSearch = itemType == "web_search"
+                    let what = (isSearch ? item["query"] : item["tool"]) as? String ?? ""
+                    let tool = isSearch ? "WebSearch" : (item["server"] as? String ?? "Tool")
+                    history.append(AgentMessage(role: .toolUse, text: "\(tool): \(what)"))
+                    onToolUse?(tool, isSearch ? ["query": what] : ["description": what])
                 }
             }
 
@@ -238,16 +250,23 @@ class CodexSession: AgentSession {
                 case "command_execution":
                     let status = item["status"] as? String ?? ""
                     let command = item["command"] as? String ?? ""
-                    let isError = status == "failed"
-                    let summary = command.isEmpty ? status : String(command.prefix(80))
+                    let isError = status == "failed" || status == "declined"
+                    let summary = (status == "declined" ? "Not allowed: " : "") + (command.isEmpty ? status : String(command.prefix(80)))
                     history.append(AgentMessage(role: .toolResult, text: isError ? "ERROR: \(summary)" : summary))
                     onToolResult?(summary, isError)
                 case "file_change":
-                    let path = item["file"] as? String ?? item["path"] as? String ?? "file"
-                    history.append(AgentMessage(role: .toolUse, text: "FileChange: \(path)"))
-                    onToolUse?("FileChange", ["file_path": path])
-                    history.append(AgentMessage(role: .toolResult, text: path))
-                    onToolResult?(path, false)
+                    let isError = ["failed", "declined"].contains(item["status"] as? String ?? "")
+                    for change in item["changes"] as? [[String: Any]] ?? [] {
+                        guard let path = change["path"] as? String else { continue }
+                        let tool = change["kind"] as? String == "add" ? "Write" : "Edit"
+                        history.append(AgentMessage(role: .toolUse, text: "\(tool): \(path)"))
+                        onToolUse?(tool, ["file_path": path])
+                        history.append(AgentMessage(role: .toolResult, text: isError ? "ERROR: \(path)" : path))
+                        onToolResult?(path, isError)
+                    }
+                case "mcp_tool_call", "web_search":
+                    let failed = item["status"] as? String == "failed"
+                    onToolResult?(item["tool"] as? String ?? item["query"] as? String ?? itemType, failed)
                 default:
                     break
                 }

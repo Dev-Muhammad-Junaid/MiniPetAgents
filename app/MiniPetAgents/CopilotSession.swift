@@ -5,9 +5,10 @@ class CopilotSession: AgentSession {
     private var outputPipe: Pipe?
     private var errorPipe: Pipe?
     private var lineBuffer = ""
+    private let conversationId = UUID().uuidString.lowercased()
     private(set) var isRunning = false
-    private(set) var isBusy = false
-    private var isFirstTurn = true
+    /// Set directly only by tests.
+    var isBusy = false
     private var useJsonOutput = true
     private static var binaryPath: String?
 
@@ -64,10 +65,9 @@ class CopilotSession: AgentSession {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: binaryPath)
 
-        var args = ["-p", message]
-        if !isFirstTurn {
-            args.insert("--continue", at: 0)
-        }
+        // Naming the conversation keeps it this pet's own. "--continue" picks
+        // up whichever ran last, which may be another pet's, or the user's.
+        var args = ["-p", message, "--resume=\(conversationId)"]
         if useJsonOutput {
             args.append(contentsOf: ["--output-format", "json"])
         } else {
@@ -100,8 +100,11 @@ class CopilotSession: AgentSession {
         var collectedPlainText = ""
 
         proc.terminationHandler = { [weak self] p in
-            DispatchQueue.main.async {
+            // Its last words can still be on their way when it exits.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                 guard let self = self else { return }
+                // The next message may already have started another one.
+                guard self.process == nil || self.process === p else { return }
                 self.process = nil
 
                 if self.useJsonOutput {
@@ -124,11 +127,14 @@ class CopilotSession: AgentSession {
             }
         }
 
-        outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+        let outText = TextStream(), errText = TextStream()
+        outPipe.fileHandleForReading.readabilityHandler = { [weak self, weak proc] handle in
             let data = handle.availableData
             guard !data.isEmpty else { return }
-            if let text = String(data: data, encoding: .utf8) {
+            if let text = outText.add(data) {
                 DispatchQueue.main.async {
+                    // Late words from the last message are not part of this one.
+                    guard let current = self?.process, current === proc else { return }
                     if self?.useJsonOutput == true {
                         self?.processOutput(text)
                     } else {
@@ -141,7 +147,7 @@ class CopilotSession: AgentSession {
         errPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             guard !data.isEmpty else { return }
-            if let text = String(data: data, encoding: .utf8) {
+            if let text = errText.add(data) {
                 DispatchQueue.main.async {
                     // A sign-in problem is not a crash — swap the raw stderr
                     // dump for something the user can act on.
@@ -160,7 +166,6 @@ class CopilotSession: AgentSession {
             process = proc
             outputPipe = outPipe
             errorPipe = errPipe
-            isFirstTurn = false
         } catch {
             isBusy = false
             let msg = "Failed to launch Copilot CLI: \(error.localizedDescription)"
@@ -204,7 +209,13 @@ class CopilotSession: AgentSession {
         }
     }
 
-    private func parseLine(_ line: String) {
+    private func finish() {
+        guard isBusy else { return }
+        isBusy = false
+        onTurnComplete?()
+    }
+
+    func parseLine(_ line: String) {
         guard let rawData = line.data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: rawData) as? [String: Any] else {
             if history.count <= 1 {
@@ -239,16 +250,16 @@ class CopilotSession: AgentSession {
                 history.append(AgentMessage(role: .assistant, text: content))
             }
 
-        case "assistant.turn_end":
-            isBusy = false
-            onTurnComplete?()
+        // Copilot ends a "turn" after every step it takes. The request as a
+        // whole is over when the session goes idle, or when the CLI exits.
+        case "session.idle":
+            finish()
 
         case "result":
-            isBusy = false
-            onTurnComplete?()
+            finish()
 
-        case "assistant.tool_call":
-            let toolName = data["name"] as? String ?? data["tool"] as? String ?? "Tool"
+        case "tool.execution_start", "assistant.tool_call":
+            let toolName = data["toolName"] as? String ?? data["name"] as? String ?? data["tool"] as? String ?? "Tool"
             let input = data["input"] as? [String: Any] ?? data["arguments"] as? [String: Any] ?? [:]
             let command = input["command"] as? String ?? ""
             let displayName = command.isEmpty ? toolName : "Bash"
@@ -256,14 +267,16 @@ class CopilotSession: AgentSession {
             history.append(AgentMessage(role: .toolUse, text: "\(displayName): \(summary)"))
             onToolUse?(displayName, input)
 
-        case "assistant.tool_result":
-            let output = data["output"] as? String ?? data["result"] as? String ?? ""
-            let isError = (data["is_error"] as? Bool) ?? (data["status"] as? String == "error")
+        case "tool.execution_complete", "assistant.tool_result":
+            let output = data["output"] as? String ?? data["result"] as? String
+                ?? (data["result"] as? [String: Any])?["content"] as? String
+                ?? (data["error"] as? [String: Any])?["message"] as? String ?? ""
+            let isError = (data["success"] as? Bool).map(!) ?? (data["is_error"] as? Bool) ?? (data["status"] as? String == "error")
             let summary = String(output.prefix(80))
             history.append(AgentMessage(role: .toolResult, text: isError ? "ERROR: \(summary)" : summary))
             onToolResult?(summary, isError)
 
-        case "error":
+        case "session.error", "error":
             let msg = data["message"] as? String ?? data["error"] as? String ?? "Unknown error"
             onError?(msg)
             history.append(AgentMessage(role: .error, text: msg))

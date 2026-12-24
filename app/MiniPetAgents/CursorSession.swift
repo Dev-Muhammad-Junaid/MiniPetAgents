@@ -5,6 +5,8 @@ class CursorSession: AgentSession {
     private var outputPipe: Pipe?
     private var errorPipe: Pipe?
     private var lineBuffer = ""
+    /// Whether anything has been said since the last message was sent.
+    private var hasSpoken = false
     private(set) var isRunning = false
     private(set) var isBusy = false
     /// Chat id captured from the first turn's `session_id`; used with
@@ -77,6 +79,7 @@ class CursorSession: AgentSession {
         }
         isBusy = true
         history.append(AgentMessage(role: .user, text: message))
+        hasSpoken = false
         lineBuffer = ""
 
         let proc = Process()
@@ -109,9 +112,12 @@ class CursorSession: AgentSession {
         proc.standardOutput = outPipe
         proc.standardError = errPipe
 
-        proc.terminationHandler = { [weak self] _ in
-            DispatchQueue.main.async {
+        proc.terminationHandler = { [weak self] p in
+            // Its last words can still be on their way when it exits.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                 guard let self = self else { return }
+                // The next message may already have started another one.
+                guard self.process == nil || self.process === p else { return }
                 self.process = nil
                 // Flush any remaining buffered output.
                 let tail = self.lineBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -127,10 +133,13 @@ class CursorSession: AgentSession {
             }
         }
 
-        outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+        let outText = TextStream(), errText = TextStream()
+        outPipe.fileHandleForReading.readabilityHandler = { [weak self, weak proc] handle in
             let data = handle.availableData
-            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
+            guard !data.isEmpty, let text = outText.add(data) else { return }
             DispatchQueue.main.async {
+                // Late words from the last message are not part of this one.
+                guard let current = self?.process, current === proc else { return }
                 guard let self = self else { return }
                 self.lineBuffer += text
                 while let nl = self.lineBuffer.range(of: "\n") {
@@ -143,7 +152,7 @@ class CursorSession: AgentSession {
 
         errPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
+            guard !data.isEmpty, let text = errText.add(data) else { return }
             DispatchQueue.main.async {
                 guard let text = meaningfulStderr(text) else { return }
                 if looksLikeAuthFailure(text) {
@@ -201,7 +210,7 @@ class CursorSession: AgentSession {
 
     // MARK: - Output parsing (cursor-agent stream-json)
 
-    private func parseLine(_ line: String) {
+    func parseLine(_ line: String) {
         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
@@ -234,6 +243,7 @@ class CursorSession: AgentSession {
                let content = message["content"] as? [[String: Any]] {
                 for block in content {
                     if block["type"] as? String == "text", let text = block["text"] as? String, !text.isEmpty {
+                        hasSpoken = true
                         history.append(AgentMessage(role: .assistant, text: text))
                         onText?(text)
                     }
@@ -268,9 +278,10 @@ class CursorSession: AgentSession {
 
         case "result":
             isBusy = false
-            if let resultText = json["result"] as? String, !resultText.isEmpty,
-               history.last?.text != resultText {
-                history.append(AgentMessage(role: .assistant, text: resultText))
+            // The result repeats everything already said this turn, joined up.
+            if let text = json["result"] as? String, !text.isEmpty, !hasSpoken {
+                if json["is_error"] as? Bool == true { onError?(text) } else { onText?(text) }
+                history.append(AgentMessage(role: json["is_error"] as? Bool == true ? .error : .assistant, text: text))
             }
             if let usage = json["usage"] as? [String: Any],
                let spent = TurnUsage.reported(

@@ -165,6 +165,7 @@ enum FeatureSelfTest {
         brokenPacks()
         missingBinaries()
         activityFeed()
+        AdapterSelfTest.run(expect: expect, section: section)
         NotchSelfTest.run(expect: expect, section: section)
         print("")
         print(failures == 0

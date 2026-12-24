@@ -126,9 +126,12 @@ class GeminiSession: AgentSession {
         proc.standardOutput = outPipe
         proc.standardError = errPipe
 
-        proc.terminationHandler = { [weak self] _ in
-            DispatchQueue.main.async {
+        proc.terminationHandler = { [weak self] p in
+            // Its last words can still be on their way when it exits.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                 guard let self = self else { return }
+                // The next message may already have started another one.
+                guard self.process == nil || self.process === p else { return }
                 self.process = nil
                 let tail = self.lineBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !tail.isEmpty {
@@ -150,10 +153,13 @@ class GeminiSession: AgentSession {
             }
         }
 
-        outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+        let outText = TextStream(), errText = TextStream()
+        outPipe.fileHandleForReading.readabilityHandler = { [weak self, weak proc] handle in
             let data = handle.availableData
-            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
+            guard !data.isEmpty, let text = outText.add(data) else { return }
             DispatchQueue.main.async {
+                // Late words from the last message are not part of this one.
+                guard let current = self?.process, current === proc else { return }
                 guard let self = self else { return }
                 self.lineBuffer += text
                 while let nl = self.lineBuffer.range(of: "\n") {
@@ -166,7 +172,7 @@ class GeminiSession: AgentSession {
 
         errPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
+            guard !data.isEmpty, let text = errText.add(data) else { return }
             DispatchQueue.main.async {
                 // A sign-in problem is not a crash — swap the raw stderr dump
                 // for something the user can act on. See authFailureMarkers.
@@ -257,7 +263,7 @@ class GeminiSession: AgentSession {
 
     // MARK: - Output parsing
 
-    private func parseLine(_ line: String) {
+    func parseLine(_ line: String) {
         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 

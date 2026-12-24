@@ -95,10 +95,11 @@ class ClaudeSession: AgentSession {
             }
         }
 
+        let outText = TextStream(), errText = TextStream()
         outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             guard !data.isEmpty else { return }
-            if let text = String(data: data, encoding: .utf8) {
+            if let text = outText.add(data) {
                 DispatchQueue.main.async {
                     self?.processOutput(text)
                 }
@@ -108,7 +109,7 @@ class ClaudeSession: AgentSession {
         errPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             guard !data.isEmpty else { return }
-            if let text = String(data: data, encoding: .utf8) {
+            if let text = errText.add(data) {
                 DispatchQueue.main.async {
                     guard let text = meaningfulStderr(text) else { return }
                     if looksLikeAuthFailure(text) {
@@ -250,7 +251,7 @@ class ClaudeSession: AgentSession {
         }
     }
 
-    private func parseLine(_ line: String) {
+    func parseLine(_ line: String) {
         guard let data = line.data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
 
