@@ -60,7 +60,8 @@ to Claude Code, and turning it off removes it again.
 ## Install
 
 There is no download yet, so build it yourself. You need macOS 14 or later and
-Xcode. It is built with Xcode 27.3; older versions are untested.
+Xcode. It is built with Xcode 27.3 on macOS 27, and also tested with Xcode 16.0
+to 26.3 on macOS 15.
 
 ```bash
 git clone https://github.com/Dev-Muhammad-Junaid/MiniPetAgents.git

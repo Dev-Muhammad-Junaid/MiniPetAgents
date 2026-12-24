@@ -15,6 +15,7 @@ pet reports an error mid-conversation. Gate on this:
 ./scripts/check-agents.py --live
 APP="$(ls -dt ~/Library/Developer/Xcode/DerivedData/MiniPetAgents-*/Build/Products/Debug/'Mini Pet Agents.app' | head -1)/Contents/MacOS/Mini Pet Agents"
 "$APP" --self-test-features
+"$APP" --self-test-sessions
 "$APP" --self-test-edges
 "$APP" --self-test-agents
 ```
@@ -27,7 +28,8 @@ the logic that has no window — sprite packs, hit geometry, preference
 round-trips, error matchers. `--self-test-agents` drives a real turn
 through the app's own session classes — argv, streaming, output parsing, turn
 completion — which is the only way to catch a provider that accepts every flag
-and then sends back something we no longer understand.
+and then sends back something we no longer understand. `--self-test-sessions`
+answers two real Claude sessions and fails if Claude is not signed in.
 
 Non-zero exit from either means a provider would fail inside the app. Fix before
 tagging. A provider you are merely signed out of reports `auth` and does not
