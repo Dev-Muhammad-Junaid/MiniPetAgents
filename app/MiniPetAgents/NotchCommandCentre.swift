@@ -15,6 +15,8 @@ final class NotchCommandCentre: NSObject {
     private(set) var panel: NotchPanel?
     /// Off for tests, which must never take the keyboard from the app in use.
     var takesKeyboard = true
+    /// Tests say where the pointer is, so they never have to move the real one.
+    var pointerLocation: () -> NSPoint = { NSEvent.mouseLocation }
     private var deadline: Timer?
     private var monitors: [Any] = []
     private var observers: [NSObjectProtocol] = []
@@ -206,8 +208,12 @@ final class NotchCommandCentre: NSObject {
         guard !Self.reduceMotion, panel?.isVisible == true, let here = model.perch, let next, next != here,
               let pet = model.front?.id else { return }
         flights += 1
-        model.flight = .init(id: flights, pet: pet, state: next.x > here.x ? .runRight : .runLeft)
+        let id = flights
+        model.flight = .init(id: id, pet: pet, state: next.x > here.x ? .runRight : .runLeft)
         panel?.contentView?.layoutSubtreeIfNeeded()
+        // While it travels the pet is drawn nowhere else, so an animation that
+        // never reports back must not be able to leave it missing.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9 * NotchMotion.slowdown) { [weak self] in self?.land(id) }
     }
 
     private func land(_ id: Int?) {
@@ -244,6 +250,7 @@ final class NotchCommandCentre: NSObject {
     private func settled() {
         guard stages.stage == .hidden, model.stage == .hidden else { return }
         panel?.orderOut(nil)
+        model.flight = nil
         SpriteCache.shared.trim()
         if model.notice != nil { model.notice = nil }
     }
@@ -278,17 +285,11 @@ final class NotchCommandCentre: NSObject {
 
     // MARK: - Pointer
 
-    private func pointerMoved() {
-        pointer(at: NSEvent.mouseLocation)
-    }
-
-    /// Split from the event so tests can pass a point without moving anyone's
-    /// mouse.
-    func pointer(at point: NSPoint) {
-        let g = model.geometry
+    func pointerMoved() {
+        let point = pointerLocation(), g = model.geometry
         let zone = stages.stage == .hidden ? g.triggerZone : g.holdZone(for: model.shelfSize)
         let inside = zone?.contains(point) ?? false
-        updateMouse(point)
+        updateMouse()
         guard inside != stages.pointerInside else { return }
         stages.pointer(inside: inside, at: now())
         apply()
@@ -297,10 +298,10 @@ final class NotchCommandCentre: NSObject {
     /// Clicks reach the shelf only where the shelf is drawn. The window itself
     /// is larger, and a transparent window still takes clicks, which is what
     /// used to block browser tabs under the notch.
-    private func updateMouse(_ point: NSPoint = NSEvent.mouseLocation) {
+    private func updateMouse() {
         guard let panel else { return }
         let g = model.geometry
-        let takes = stages.stage != .hidden && g.rect(for: model.shelfSize).contains(point)
+        let takes = stages.stage != .hidden && g.rect(for: model.shelfSize).contains(pointerLocation())
         if panel.ignoresMouseEvents == takes { panel.ignoresMouseEvents = !takes }
     }
 

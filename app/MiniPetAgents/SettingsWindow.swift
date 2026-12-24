@@ -63,7 +63,7 @@ struct SettingsView: View {
                 switch route.page {
                 case .general: GeneralSettings(controller: controller)
                 case .pets:    PetSettings(route: route, controller: controller)
-                case .agents:  AgentSettings()
+                case .agents:  AgentSettings(controller: controller)
                 case .about:   AboutSettings()
                 }
             }
@@ -83,6 +83,7 @@ private struct GeneralSettings: View {
     @State private var sounds = WalkerCharacter.soundsEnabled
     @State private var demo = NotchDemoData.isEnabled
     @State private var display = -1
+    @State private var chatStyle = PopoverTheme.current.name
 
     var body: some View {
         Form {
@@ -113,6 +114,12 @@ private struct GeneralSettings: View {
                     Text("Fill the notch with example work. Your own history is not touched.")
                 }
             } header: { Text("App") }
+
+            Section {
+                Picker("Chat window", selection: $chatStyle) {
+                    ForEach(PopoverTheme.allThemes.map(\.name), id: \.self) { Text($0).tag($0) }
+                }
+            } header: { Text("Pets on the desktop") }
         }
         .formStyle(.grouped)
         .onAppear { display = controller?.pinnedScreenIndex ?? -1 }
@@ -123,6 +130,9 @@ private struct GeneralSettings: View {
         .onChange(of: sounds) { WalkerCharacter.soundsEnabled = sounds }
         .onChange(of: demo) { NotchDemoData.isEnabled = demo; controller?.notch?.refresh() }
         .onChange(of: display) { controller?.pin(display) }
+        .onChange(of: chatStyle) {
+            if let theme = PopoverTheme.allThemes.first(where: { $0.name == chatStyle }) { controller?.useChatStyle(theme) }
+        }
     }
 }
 
@@ -181,6 +191,9 @@ private struct PetForm: View {
     @State private var model = ""
     @State private var folder: URL?
     @State private var home: PlacementMode = .notch
+    @State private var height: CGFloat = PetLibrary.defaultDisplayHeight
+    @State private var walks = true
+    @State private var speed: WalkSpeed = .normal
     @State private var isAskingFull = false
     @State private var isRemoving = false
 
@@ -207,7 +220,7 @@ private struct PetForm: View {
             } header: { Text("Work") }
 
             Section {
-                Picker("May", selection: Binding(get: { access }, set: { choose($0) })) {
+                Picker("Permission", selection: Binding(get: { access }, set: { choose($0) })) {
                     ForEach(AgentAccess.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
@@ -222,6 +235,19 @@ private struct PetForm: View {
                     Text("On the desktop, free to roam").tag(PlacementMode.freeRoam)
                     Text("On the desktop, left edge").tag(PlacementMode.leftStack)
                     Text("On the desktop, right edge").tag(PlacementMode.rightStack)
+                }
+                if home != .notch {
+                    Picker("Size", selection: $height) {
+                        ForEach(Array(zip(PetLibrary.displayHeightPresets, ["Tiny", "Small", "Medium", "Large", "Extra large", "Huge"])), id: \.0) {
+                            Text($1).tag($0)
+                        }
+                    }
+                    Toggle("Walks about", isOn: $walks)
+                    if walks {
+                        Picker("Pace", selection: $speed) {
+                            ForEach(WalkSpeed.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                        }
+                    }
                 }
             } header: { Text("Home") }
 
@@ -243,6 +269,19 @@ private struct PetForm: View {
             PetConversation.of(pet.slug).restart()
         }
         .onChange(of: home) { controller?.move(slug: pet.slug, to: home) }
+        .onChange(of: height) {
+            guard height != Self.nearestPreset(to: PetLibrary.displayHeight(for: pet.slug)) else { return }
+            PetLibrary.setDisplayHeight(height, for: pet.slug)
+            controller?.applyLayoutPreferences()
+        }
+        .onChange(of: walks) {
+            guard walks != (PetLibrary.resolvedMovementMode(for: pet.slug) != .stationary) else { return }
+            PetLibrary.setMovementMode(walks ? .spriteDriven : .stationary, for: pet.slug)
+        }
+        .onChange(of: speed) {
+            guard speed != PetLibrary.resolvedWalkSpeed(for: pet.slug) else { return }
+            PetLibrary.setWalkSpeed(speed, for: pet.slug)
+        }
         .alert("Let \(pet.displayName) do anything without asking?", isPresented: $isAskingFull) {
             Button("Allow full access", role: .destructive) { apply(.full) }
             Button("Cancel", role: .cancel) {}
@@ -267,6 +306,13 @@ private struct PetForm: View {
         model = pet.model ?? ""
         folder = pet.workingDirectory
         home = pet.isSpawned ? pet.placement : .notch
+        height = Self.nearestPreset(to: PetLibrary.displayHeight(for: pet.slug))
+        walks = PetLibrary.resolvedMovementMode(for: pet.slug) != .stationary
+        speed = PetLibrary.resolvedWalkSpeed(for: pet.slug)
+    }
+
+    private static func nearestPreset(to height: CGFloat) -> CGFloat {
+        PetLibrary.displayHeightPresets.min { abs($0 - height) < abs($1 - height) } ?? height
     }
 
     private func choose(_ new: AgentAccess) {
@@ -301,7 +347,9 @@ private struct PetForm: View {
 // MARK: - Agents
 
 private struct AgentSettings: View {
+    let controller: PetAgentsController?
     private let check = AgentCheck.shared
+    @State private var standard = AgentProvider.current
 
     var body: some View {
         Form {
@@ -310,9 +358,15 @@ private struct AgentSettings: View {
             } footer: {
                 Text("Your pets use the command line tools already on this Mac, signed in as you. This app never sees your passwords or keys.")
             }
+            Section {
+                Picker("Default agent", selection: $standard) {
+                    ForEach(AgentProvider.selectableCases, id: \.self) { Text($0.displayName).tag($0) }
+                }
+            } footer: { Text("Any pet can be given a different agent on the Pets page.") }
             Button("Check again") { check.run() }
         }
         .formStyle(.grouped)
+        .onChange(of: standard) { AgentProvider.current = standard; controller?.defaultProviderChanged() }
     }
 }
 

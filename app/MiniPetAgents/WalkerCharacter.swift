@@ -463,7 +463,6 @@ class WalkerCharacter {
             roamTargetX = nil
             roamTargetY = nil
             // Refresh the menubar so the per-pet placement check mark moves.
-            (NSApp.delegate as? AppDelegate)?.rebuildMenuBar()
         }
         handleDragRelease()
     }
@@ -559,7 +558,6 @@ class WalkerCharacter {
         if placement != .freeRoam, let pet = PetLibrary.shared.pet(slug: petSlug) {
             pet.placement = .freeRoam
             placement = .freeRoam
-            (NSApp.delegate as? AppDelegate)?.rebuildMenuBar()
         }
         roamTargetX = nil
         roamTargetY = nil

@@ -65,10 +65,24 @@ enum NotchSnapshots {
         shot("19-chat-empty", front: 4) { $0.show(.chat) }
         shot("20-pet-failed", front: 3) { $0.openPet(true) }
 
+        for (i, page) in SettingsRoute.Page.allCases.enumerated() {
+            let route = SettingsRoute()
+            route.page = page
+            route.pet = pet(0)
+            let w = NSWindow(contentRect: CGRect(x: 9_000, y: 0, width: 760, height: 560), styleMask: [.titled],
+                             backing: .buffered, defer: false)
+            w.identifier = .init("3\(i)-settings-\(page.rawValue)")
+            w.appearance = NSAppearance(named: .darkAqua)
+            w.contentView = NSHostingView(rootView: SettingsView(route: route, controller: nil))
+            w.setFrameOrigin(NSPoint(x: 9_000, y: 0))
+            w.orderFrontRegardless()
+            windows.append(w)
+        }
+
         // Long enough for SwiftUI to lay out and for text to be drawn.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
             var failed = 0
-            for w in windows where !write(w, to: folder.appendingPathComponent(w.title + ".png")) { failed += 1 }
+            for w in windows where !write(w, to: folder.appendingPathComponent((w.identifier?.rawValue ?? w.title) + ".png")) { failed += 1 }
             print("\(windows.count - failed) of \(windows.count) states drawn in \(folder.path)")
             fflush(stdout)
             exit(failed == 0 ? 0 : 1)
@@ -105,11 +119,11 @@ enum NotchSnapshots {
         let c = NotchCommandCentre(controller: nil, geometry: g)
         // Somebody may be typing in another app while this runs.
         c.takesKeyboard = false
+        c.pointerLocation = { NSPoint(x: g.centreX, y: g.screen.maxY - 10) }
         centre = c
         c.refresh()
         if let id = PetLibrary.shared.pets.first?.slug { c.model.bringToFront(id) }
-        let notch = NSPoint(x: g.centreX, y: g.screen.maxY - 10)
-        c.pointer(at: notch)
+        c.pointerMoved()
         // Each act: a name, what happens, and how long to film it.
         var acts: [(String, () -> Void, TimeInterval)] = [
             ("1-hover", {}, 0.6),
@@ -186,7 +200,13 @@ enum NotchSnapshots {
     }
 
     private static func write(_ window: NSWindow, to url: URL) -> Bool {
-        draw(window, scale: 2).map { save($0, to: url) } ?? false
+        if window.styleMask.contains(.titled), let view = window.contentView,
+           let page = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+            // System controls draw themselves through AppKit, not into layers.
+            view.cacheDisplay(in: view.bounds, to: page)
+            return page.cgImage.map { save($0, to: url) } ?? false
+        }
+        return draw(window, scale: 2).map { save($0, to: url) } ?? false
     }
 
     private static func draw(_ window: NSWindow, scale: CGFloat) -> CGImage? {

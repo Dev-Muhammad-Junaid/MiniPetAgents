@@ -92,7 +92,8 @@ final class PetAgentsController {
     /// Send a pet to the desktop, or bring it back to the notch.
     func move(slug: String, to place: PlacementMode) {
         guard let pet = PetLibrary.shared.pet(slug: slug) else { return }
-        pet.placement = place
+        // Coming in, a pet keeps its place on the desktop for next time.
+        if place != .notch { pet.placement = place }
         pet.isSpawned = place != .notch
         if place == .notch { despawn(slug: slug) }
         else if characters.contains(where: { $0.petSlug == slug }) { refreshPet(slug: slug) }
@@ -112,6 +113,29 @@ final class PetAgentsController {
         char.popoverWindow?.orderOut(nil)
         char.popoverWindow = nil
         char.terminalView = nil
+    }
+
+    /// The agent used by every pet that has not been given one of its own.
+    func defaultProviderChanged() {
+        PetLibrary.shared.pets.filter { $0.providerOverride == nil }.forEach { providerChanged(slug: $0.slug) }
+        notch?.refresh()
+    }
+
+    /// Restyle the chat windows of pets on the desktop, open ones included.
+    func useChatStyle(_ theme: PopoverTheme) {
+        PopoverTheme.current = theme
+        for char in characters {
+            let wasOpen = char.isIdleForPopover
+            char.popoverWindow?.orderOut(nil)
+            char.popoverWindow = nil
+            char.terminalView = nil
+            char.thinkingBubbleWindow = nil
+            guard wasOpen else { continue }
+            char.createPopoverWindow()
+            if let session = char.session, !session.history.isEmpty { char.terminalView?.replayHistory(session.history) }
+            char.updatePopoverPosition()
+            char.popoverWindow?.orderFrontRegardless()
+        }
     }
 
     /// Choose the display the notch and the pets use. -1 means automatic.
