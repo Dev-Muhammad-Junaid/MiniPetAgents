@@ -114,8 +114,14 @@ final class NotchModel {
         var size: CGFloat
     }
 
-    /// Shown once, under the pets, the first time the app is opened.
-    struct Greeting: Equatable { let title: String; let text: String; let hasAgents: Bool }
+    /// A card under the pets, until it is answered. The first launch has one, and
+    /// so do our pets when they introduce themselves to someone who has others.
+    struct Greeting: Equatable {
+        enum Kind { case hello, noAgent, newPets }
+        let kind: Kind
+        let title: String
+        let text: String
+    }
 
     struct Actions {
         /// Run a change with the panel's animation. The perch is where the
@@ -142,6 +148,8 @@ final class NotchModel {
         var petSettings: (String) -> Void = { _ in }
         var agentSettings: () -> Void = {}
         var addStarters: () -> Void = {}
+        /// Our pets have had their answer.
+        var introduced: () -> Void = {}
         var draftChanged: () -> Void = {}
     }
 
@@ -306,6 +314,7 @@ final class NotchModel {
     }
 
     func endGreeting() {
+        if greeting?.kind == .newPets { actions.introduced() }
         actions.animate(perch) { self.greeting = nil }
         actions.layoutChanged()
     }

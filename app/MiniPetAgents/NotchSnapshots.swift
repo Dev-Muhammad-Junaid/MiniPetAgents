@@ -78,6 +78,10 @@ enum NotchSnapshots {
         shot("21-welcome") { m in
             m.greeting = Welcome.greeting(for: Welcome.pairs(for: [.claude, .codex, .cursor]), found: [.claude, .codex, .cursor])
         }
+        shot("23-welcome-own-pets") { m in
+            m.greeting = Welcome.greeting(for: Welcome.pairs(for: [.claude, .codex, .cursor], among: m.pets.map(\.id)), found: [.claude, .codex, .cursor], own: m.pets.count)
+        }
+        shot("24-new-pets") { $0.greeting = Welcome.introduction(to: ["ghost"], isAnswered: false) }
 
         for (i, page) in SettingsRoute.Page.allCases.enumerated() {
             let route = SettingsRoute()

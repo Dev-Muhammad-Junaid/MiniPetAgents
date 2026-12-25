@@ -443,26 +443,64 @@ private struct FollowsRow: ViewModifier {
 struct GreetingCard: View {
     let model: NotchModel
     let greeting: NotchModel.Greeting
+    @State private var isPleased = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 24) {
             VStack(alignment: .leading, spacing: 7) {
                 Text(greeting.title).font(.system(size: 21, weight: .semibold)).tracking(-0.3).foregroundStyle(NotchTheme.ink)
                 Text(greeting.text).font(.system(size: 13)).foregroundStyle(NotchTheme.inkSoft)
-                Text(model.geometry.triggerZone == nil ? "Press \(HotKey.label) from anywhere to see them again."
-                     : "Rest the pointer on the notch for a second, or press \(HotKey.label), to see them again.")
-                    .font(.system(size: 13)).foregroundStyle(NotchTheme.muted)
+                if greeting.kind == .newPets {
+                    HStack(spacing: 8) {
+                        Button("Add all five", action: add).buttonStyle(PillButtonStyle(kind: .primary))
+                        Button("No thanks") { model.endGreeting() }.buttonStyle(PillButtonStyle())
+                    }
+                    .padding(.top, 7)
+                } else {
+                    Text(model.geometry.triggerZone == nil ? "Press \(HotKey.label) from anywhere to see them again."
+                         : "Rest the pointer on the notch for a second, or press \(HotKey.label), to see them again.")
+                        .font(.system(size: 13)).foregroundStyle(NotchTheme.muted)
+                }
             }
             .lineLimit(1).minimumScaleFactor(0.8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            if greeting.hasAgents {
-                Button("Got it") { model.endGreeting() }.buttonStyle(PillButtonStyle(kind: .primary))
-            } else {
-                Button("See agents") { model.actions.agentSettings() }.buttonStyle(PillButtonStyle(kind: .primary))
+            switch greeting.kind {
+            case .hello: Button("Got it") { model.endGreeting() }.buttonStyle(PillButtonStyle(kind: .primary))
+            case .noAgent: Button("See agents") { model.actions.agentSettings() }.buttonStyle(PillButtonStyle(kind: .primary))
+            case .newPets: Newcomers(arePleased: isPleased)
             }
         }
         .padding(.horizontal, 24)
         .frame(maxHeight: .infinity)
+    }
+
+    /// They jump for joy first, and then they go up to the others.
+    private func add() {
+        guard !isPleased else { return }
+        isPleased = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + (reduceMotion ? 0 : 0.7)) { model.actions.addStarters() }
+    }
+}
+
+/// Our five, side by side. They wave one after the other, and rest in between.
+private struct Newcomers: View {
+    let arePleased: Bool
+    @State private var turn = -1
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(Welcome.starters.enumerated()), id: \.element) { place, slug in
+                SpriteView(slug: slug, state: arePleased ? .jumping : place == turn ? .waving : .idle).frame(width: 62, height: 62)
+            }
+        }
+        .accessibilityHidden(true)
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(0.9))
+                turn = (turn + 1) % (Welcome.starters.count + 3)
+            }
+        }
     }
 }
 

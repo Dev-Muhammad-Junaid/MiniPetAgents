@@ -186,7 +186,28 @@ enum NotchSelfTest {
         let all = Welcome.pairs(for: [.copilot, .claude, .cursor])
         expect(all.map(\.provider) == [.claude, .cursor, .copilot] && all.map(\.slug) == ["pip", "moss", "ember"], "one pet for each agent found")
         expect(Welcome.pairs(for: []).map(\.slug) == ["pip"], "one pet even with no agent installed")
-        expect(!Welcome.greeting(for: Welcome.pairs(for: []), found: []).hasAgents, "and it says an agent is missing")
+        expect(Welcome.greeting(for: Welcome.pairs(for: []), found: []).kind == .noAgent, "and it says an agent is missing")
+        let own = Welcome.pairs(for: [.claude, .cursor], among: ["ghost", "cat", "robot"])
+        expect(own.map(\.slug) == ["ghost", "cat"] && own.map(\.provider) == [.claude, .cursor], "pets you already have get the agents, as far as they go round")
+        expect(Welcome.greeting(for: own, found: [.claude, .cursor], own: 3).text == "They run Claude and Cursor, which were already on this Mac.",
+               "and are told what they run (\(Welcome.greeting(for: own, found: [.claude, .cursor], own: 3).text))")
+
+        expect(Welcome.introduction(to: ["ghost", "cat"], isAnswered: false)?.kind == .newPets, "our pets introduce themselves to someone who has others")
+        expect(Welcome.introduction(to: ["ghost", "cat"], isAnswered: true) == nil, "once")
+        expect(Welcome.introduction(to: ["ghost", "pip"], isAnswered: false) == nil && Welcome.introduction(to: [], isAnswered: false) == nil,
+               "and not to someone who has one of ours, or no pets at all")
+        let centre = NotchCommandCentre(controller: nil, geometry: NotchSnapshots.notched)
+        var due: NotchModel.Greeting? = Welcome.introduction(to: ["ghost"], isAnswered: false)
+        centre.introduction = { due }
+        expect(centre.model.greeting == nil && centre.model.stage == .hidden, "the notch does not open for that")
+        centre.open()
+        expect(centre.model.isDemo || centre.model.greeting?.kind == .newPets, "they are there when you open it")
+        centre.dismiss()
+        due = nil
+        centre.open()
+        expect(centre.model.greeting == nil, "and gone when you have added one yourself")
+        centre.dismiss()
+        centre.stop()
         for slug in Welcome.starters {
             let rows = Welcome.folder(of: slug).map { PetPack.rows(PetState.allCases, from: $0) } ?? [:]
             expect(rows.count == PetState.allCases.count, "\(slug) comes with the app, with a sheet that has every movement")

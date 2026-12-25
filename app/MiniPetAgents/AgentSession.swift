@@ -28,6 +28,9 @@ enum AgentProvider: String, CaseIterable, Codable {
         }
     }
 
+    /// Whether the default has been picked, or is only the one we start with.
+    static var isChosen: Bool { UserDefaults.standard.string(forKey: defaultsKey) != nil }
+
     /// The provider a pet really uses: its own choice, else the app default.
     /// A pet pinned to a provider that is now hidden falls back too.
     static func resolved(for slug: String) -> AgentProvider {

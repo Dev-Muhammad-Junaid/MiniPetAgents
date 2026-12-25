@@ -69,7 +69,8 @@ open app/MiniPetAgents.xcodeproj
 ```
 
 Press Run. No signing team is needed. The first time it opens, the app looks for
-the agents on your Mac and gives each one a pet.
+the agents on your Mac and gives each one a pet. If you have pets from petdex
+already, they get the job.
 
 | Agent | Command | Get it |
 |---|---|---|

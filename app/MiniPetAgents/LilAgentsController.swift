@@ -39,7 +39,8 @@ final class PetAgentsController {
         }
 
         if !UserDefaults.standard.bool(forKey: Self.onboardingKey) {
-            triggerOnboarding()
+            UserDefaults.standard.set(true, forKey: Self.onboardingKey)
+            Welcome.begin(on: centre)
         }
 
         NotificationCenter.default.addObserver(forName: PetLibrary.didChange,
@@ -197,29 +198,6 @@ final class PetAgentsController {
         for char in characters where !validSlugs.contains(char.petSlug) {
             despawn(slug: char.petSlug)
         }
-    }
-
-    // MARK: - Onboarding
-
-    private func triggerOnboarding() {
-        if PetLibrary.shared.pets.isEmpty {
-            UserDefaults.standard.set(true, forKey: Self.onboardingKey)
-            return Welcome.begin(on: notch)
-        }
-        guard let first = characters.first else { return }
-        first.isOnboarding = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            first.currentPhrase = "hi!"
-            first.showingCompletion = true
-            first.completionBubbleExpiry = CACurrentMediaTime() + 600
-            first.showBubble(text: "hi!", isCompletion: true)
-            first.playCompletionSound()
-        }
-    }
-
-    func completeOnboarding() {
-        UserDefaults.standard.set(true, forKey: Self.onboardingKey)
-        characters.forEach { $0.isOnboarding = false }
     }
 
     // MARK: - Debug

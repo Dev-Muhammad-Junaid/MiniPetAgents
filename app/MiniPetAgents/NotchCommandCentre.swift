@@ -32,6 +32,10 @@ final class NotchCommandCentre: NSObject {
     private var lastSwipeAt: TimeInterval = 0
     private var wheelTravel: CGFloat = 0
 
+    /// Who has something to say when the shelf is opened. Nobody in checks and
+    /// films, which have no app around them.
+    lazy var introduction: () -> NotchModel.Greeting? = { [weak self] in self?.controller == nil ? nil : Welcome.introduction() }
+
     private static let frontKey = "notch.frontPet"
     /// Room round the largest shelf for its ears.
     private static let margin: CGFloat = 24
@@ -184,6 +188,7 @@ final class NotchCommandCentre: NSObject {
         if new != old {
             if old == .hidden { appear() }
             if old == .expanded { leftPanel() }
+            if new == .expanded { introduce() }
             if new == .hidden { giveBackKeyboard() }
             depart(for: model.perch(in: new, model.mode))
             let flight = model.flight?.id
@@ -202,6 +207,12 @@ final class NotchCommandCentre: NSObject {
         }
         updateMouse()
         schedule()
+    }
+
+    /// Also takes the card away again if one of ours has been added since.
+    private func introduce() {
+        guard !model.isDemo, model.greeting == nil || model.greeting?.kind == .newPets else { return }
+        model.greeting = introduction()
     }
 
     private var flights = 0
@@ -595,7 +606,18 @@ final class NotchCommandCentre: NSObject {
             self?.dismiss()
             SettingsWindowController.shared.show(.agents)
         }
-        model.actions.addStarters = { [weak self] in Welcome.install(Welcome.starters); self?.refresh() }
+        model.actions.addStarters = { [weak self] in
+            guard let self else { return }
+            let first = Welcome.starters[0], hasRow = !self.model.pets.isEmpty
+            Welcome.moveIn { [weak self] new in
+                new.forEach { self?.controller?.providerChanged(slug: $0) }
+                self?.refresh()
+            }
+            self.model.endGreeting()
+            self.refresh()
+            if hasRow { self.model.select(id: first) } else { self.model.bringToFront(first) }
+        }
+        model.actions.introduced = { [weak self] in if self?.controller != nil { Welcome.introduced() } }
         model.actions.send = { [weak self] slug, text in
             guard let self else { return }
             if self.model.isDemo { NotchDemoData.sent(text); self.refresh() } else { PetConversation.of(slug).send(text) }

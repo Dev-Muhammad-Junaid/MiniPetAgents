@@ -116,7 +116,7 @@ final class PopoverResizeGrip: NSView {
 class WalkerCharacter {
     // MARK: - Identity
 
-    /// petdex slug, e.g. `noir-webling`. Empty for placeholder/onboarding.
+    /// petdex slug, e.g. `noir-webling`. Empty for a placeholder.
     let petSlug: String
     /// Optional bundled pet pack to render. When `nil`, the character renders
     /// a single placeholder sprite frame.
@@ -211,10 +211,6 @@ class WalkerCharacter {
     private static let ballisticRestitution: CGFloat = 0.7     // bounce energy retained on any wall
     private static let ballisticSettleSpeed: CGFloat = 60      // |v| below this → settle wherever the pet is
 
-    // MARK: - Onboarding
-
-    var isOnboarding = false
-
     // MARK: - Popover state
 
     var isIdleForPopover = false
@@ -226,7 +222,6 @@ class WalkerCharacter {
     /// The pet's conversation. Shared with the notch, so both show the same one.
     var conversation: PetConversation { PetConversation.of(petSlug) }
     var session: (any AgentSession)? { conversation.session }
-    var clickOutsideMonitor: Any?
     var escapeKeyMonitor: Any?
     /// Slash commands advertised by the provider's CLI (from its init event).
     var providerCommands: [String] { conversation.commands }
@@ -267,7 +262,7 @@ class WalkerCharacter {
     enum SpriteStateSource {
         case session   // wired session callbacks (text/turnComplete/error/toolUse)
         case planner   // BehaviorPlanner
-        case ui        // popover open/close, drag, onboarding
+        case ui        // popover open/close, drag
     }
 
     /// Mutate `spriteState`. Records the last session-event time so the planner backs off.
@@ -625,63 +620,12 @@ class WalkerCharacter {
     func handleClick(event: NSEvent? = nil) {
         figure?.knock(0, -0.5)
         if let action = clickAction { action(); return }
-        if isOnboarding { openOnboardingPopover(); return }
         if isIdleForPopover {
             closePopover()
         } else {
             let multiWindow = event?.modifierFlags.contains(.shift) ?? false
             openPopover(multiWindow: multiWindow)
         }
-    }
-
-    private func openOnboardingPopover() {
-        showingCompletion = false
-        hideBubble()
-
-        isIdleForPopover = true
-        isWalking = false
-        isPaused = true
-        setSpriteState(.idle, source: .ui)
-
-        if popoverWindow == nil { createPopoverWindow() }
-
-        terminalView?.inputField.isEditable = false
-        terminalView?.inputField.placeholderString = ""
-        let welcome = """
-        hey! i'm \(petSlug.isEmpty ? "your pet" : petSlug) — your mini pet agent.
-
-        click me to open an AI chat. i'll wander around while you work and let you know when your agent is thinking.
-
-        check the menu bar icon (top right) to install more pets, switch placement modes, or run prompts across all pets at once.
-
-        click anywhere outside to dismiss, then click me again to start chatting.
-        """
-        terminalView?.appendStreamingText(welcome)
-        terminalView?.endStreaming()
-
-        updatePopoverPosition()
-        popoverWindow?.orderFrontRegardless()
-
-        clickOutsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
-            self?.closeOnboarding()
-        }
-        escapeKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if event.keyCode == 53 { self?.closeOnboarding(); return nil }
-            return event
-        }
-    }
-
-    private func closeOnboarding() {
-        if let monitor = clickOutsideMonitor { NSEvent.removeMonitor(monitor); clickOutsideMonitor = nil }
-        if let monitor = escapeKeyMonitor { NSEvent.removeMonitor(monitor); escapeKeyMonitor = nil }
-        popoverWindow?.orderOut(nil)
-        popoverWindow = nil
-        terminalView = nil
-        isIdleForPopover = false
-        isOnboarding = false
-        isPaused = true
-        pauseEndTime = CACurrentMediaTime() + Double.random(in: 1.0...3.0)
-        controller?.completeOnboarding()
     }
 
     func openPopover(multiWindow: Bool = false) {
@@ -755,7 +699,6 @@ class WalkerCharacter {
     }
 
     private func removeEventMonitors() {
-        if let monitor = clickOutsideMonitor { NSEvent.removeMonitor(monitor); clickOutsideMonitor = nil }
         if let monitor = escapeKeyMonitor { NSEvent.removeMonitor(monitor); escapeKeyMonitor = nil }
     }
 

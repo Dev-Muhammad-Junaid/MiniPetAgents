@@ -53,6 +53,9 @@ Legend: **[A]** automated · **[M]** manual · **[S]** in the smoke set.
 | G-06 **[A]** | Add a pet whose name is already taken | The one that is there is never replaced |
 | G-07 **[A]** | A damaged download, or a list that points elsewhere | Refused, and nothing half done is left behind |
 | G-08 **[M]** | Search with the network off | Says so, and **Try again** works once it is back |
+| G-09 **[A]** | A pet's folder is gone for a moment, as during an update | Its agent, project folder, place and size are kept. They go only when you delete the pet |
+| G-10 **[M]** | First launch, with and without pets from petdex | The notch opens once and says who runs what: your own pets if you have any, else one of ours for each agent |
+| G-11 **[M]** | Open the notch with pets of your own, but none of ours | Our five introduce themselves under the row. **Add all five** adds them and moves on to Pip; either answer is final, and the notch never opens for this |
 
 ## 3. Placement and movement
 
@@ -112,7 +115,7 @@ Legend: **[A]** automated · **[M]** manual · **[S]** in the smoke set.
 
 ## 7. Edge cases
 
-Most of these are automated now. The four that are not need hardware or network
+Most of these are automated now. The five that are not need hardware or network
 events a script can't stage: E-04 (network drop), E-07 (pet folder deleted while
 running), E-09 (dock auto-hide), E-10 (display unplugged), E-11 (sleep/wake).
 
