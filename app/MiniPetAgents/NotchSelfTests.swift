@@ -265,7 +265,13 @@ enum NotchSelfTest {
             host.layoutSubtreeIfNeeded()
         }
         let took = -start.timeIntervalSinceNow
-        expect(took < 1, String(format: "a megabyte in one line, or 20,000 lines, do not hold up the app (%.2f s for three)", took))
+        // An Intel Mac takes longer: 1.1 s on GitHub's, against 0.2 s on Apple silicon.
+        #if arch(x86_64)
+        let limit = 3.0
+        #else
+        let limit = 1.0
+        #endif
+        expect(took < limit, String(format: "a megabyte in one line, or 20,000 lines, do not hold up the app (%.2f s for three)", took))
 
         let four = ask("AskUserQuestion", ["questions": [["question": "Which?", "options": (1...4).map { ["label": "\($0)"] }]]])
         for (w, h) in [(1024, 640), (1280, 800), (1440, 900), (1512, 982)] {
