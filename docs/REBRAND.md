@@ -94,9 +94,10 @@ to a large share of users.
 
 ## 4. Identity
 
-- **Mark.** An orb with two eyes reads as a face at 16px and as a presence at
-  512px, and it is the same shape as the resting notch state — so the app icon
-  literally *is* the idle UI. That is the cheapest possible coherence win.
+- **Mark.** Iris the cat, looking up at the notch. It says both halves of the
+  product at once: a pet, and where it lives. The same head with two eyes is the
+  menu bar mark. (The first mark was an orb with two eyes. It was the idle state
+  of the notch, but nobody who had not seen the app could tell what it was.)
 - **Palette.** One neutral base (near-black, slightly warm) plus a status set:
   calm/working/done/failed. Status colour is the only colour in the product, so
   it always means something.
