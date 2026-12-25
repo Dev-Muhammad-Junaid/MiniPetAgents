@@ -1,15 +1,13 @@
 import AppKit
 
-/// Drives the per-frame tick for every spawned pet, owns the dock-geometry
-/// math (kept verbatim from LilAgents), and dispatches placement work to
-/// each pet's `PlacementStrategy`.
+/// Drives the per-frame tick for every spawned pet, knows where the Dock is,
+/// and dispatches placement work to each pet's `PlacementStrategy`.
 final class PetAgentsController {
     var characters: [WalkerCharacter] = []
     /// One per spawned character. Owns the autonomous mood loop.
     private var planners: [String: BehaviorPlanner] = [:]
-    /// 60Hz tick driving placement updates. Timer is more reliable than
-    /// CVDisplayLink across power states and external displays.
-    private var tickTimer: Timer?
+    /// Moves the pets on the desktop, in time with the display.
+    private var link: CADisplayLink?
     /// Last computed dock geometry, exposed for `WalkerCharacter.handleDragRelease`
     /// so a drop on the dock can resume walking from the dropped x.
     var lastDockX: CGFloat = 0
@@ -29,6 +27,7 @@ final class PetAgentsController {
         }
 
         setupDebugLine()
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
 
         let centre = NotchCommandCentre(controller: self)
         notch = centre
@@ -58,13 +57,15 @@ final class PetAgentsController {
 
     func spawn(pet: InstalledPet) {
         if characters.contains(where: { $0.petSlug == pet.slug }) { return }
-        let pack = pet.loadPack()
-        let char = WalkerCharacter(petSlug: pet.slug, petPack: pack)
+        // Our own pets are drawn as they move and need no pictures.
+        let char = WalkerCharacter(petSlug: pet.slug, petPack: LivePet.of(pet.slug) == nil ? pet.loadPack() : nil)
         char.controller = self
         char.placement = pet.placement
         char.providerOverride = pet.providerOverride
-        // Spread spawn positions so multiple pets don't overlap on day one.
-        char.positionProgress = CGFloat.random(in: 0.15...0.85)
+        // Of a few places on the Dock, the one with most room around it.
+        let taken = characters.map(\.positionProgress)
+        func room(_ at: CGFloat) -> CGFloat { taken.map { abs($0 - at) }.min() ?? 1 }
+        char.positionProgress = (0..<8).map { _ in CGFloat.random(in: 0.08...0.92) }.max { room($0) < room($1) } ?? 0.5
         char.pauseEndTime = CACurrentMediaTime() + Double.random(in: 0.5...3.5)
         char.setup()
         if char.placement == .notch { char.window?.orderOut(nil) }
@@ -241,29 +242,24 @@ final class PetAgentsController {
         win.setFrame(CGRect(x: dockX, y: dockTopY, width: dockWidth, height: 2), display: true)
     }
 
-    // MARK: - Dock Geometry (kept verbatim from LilAgents)
+    // MARK: - Where the Dock is
 
-    private func getDockIconArea(screenWidth: CGFloat) -> (x: CGFloat, width: CGFloat) {
-        let dockDefaults = UserDefaults(suiteName: "com.apple.dock")
-        let tileSize = CGFloat(dockDefaults?.double(forKey: "tilesize") ?? 48)
-        let slotWidth = tileSize * 1.25
+    private var dock: (width: CGFloat, read: CFTimeInterval) = (0, -99)
 
-        let persistentApps = dockDefaults?.array(forKey: "persistent-apps")?.count ?? 0
-        let persistentOthers = dockDefaults?.array(forKey: "persistent-others")?.count ?? 0
-        let showRecents = dockDefaults?.bool(forKey: "show-recents") ?? true
-        let recentApps = showRecents ? (dockDefaults?.array(forKey: "recent-apps")?.count ?? 0) : 0
-        let totalIcons = persistentApps + persistentOthers + recentApps
+    /// macOS does not say how wide the Dock is, so it is worked out from what is in
+    /// it. That changes rarely, and reading it is too much work for every tick.
+    private func dockWidth(at now: CFTimeInterval) -> CGFloat {
+        if now - dock.read > 3 { dock = (Self.dockWidth(from: UserDefaults(suiteName: "com.apple.dock")), now) }
+        return dock.width
+    }
 
-        var dividers = 0
-        if persistentApps > 0 && (persistentOthers > 0 || recentApps > 0) { dividers += 1 }
-        if persistentOthers > 0 && recentApps > 0 { dividers += 1 }
-        if showRecents && recentApps > 0 { dividers += 1 }
-
-        let dividerWidth: CGFloat = 12.0
-        var dockWidth = slotWidth * CGFloat(totalIcons) + CGFloat(dividers) * dividerWidth
-        dockWidth *= 1.1
-        let dockX = (screenWidth - dockWidth) / 2.0
-        return (dockX, dockWidth)
+    static func dockWidth(from settings: UserDefaults?) -> CGFloat {
+        func count(_ key: String) -> Int { settings?.array(forKey: key)?.count ?? 0 }
+        // Neither of these is stored until somebody changes it.
+        let tile = settings?.object(forKey: "tilesize") as? Double ?? 48, showsRecent = settings?.object(forKey: "show-recents") as? Bool ?? true
+        let apps = count("persistent-apps"), others = count("persistent-others"), recent = showsRecent ? count("recent-apps") : 0
+        let lines = (apps > 0 && others + recent > 0 ? 1 : 0) + (others > 0 && recent > 0 ? 1 : 0) + (recent > 0 ? 1 : 0)
+        return max((CGFloat(tile) * 1.25 * CGFloat(apps + others + recent) + 12 * CGFloat(lines)) * 1.1, 240)
     }
 
     // MARK: - Display Link / Tick
@@ -272,43 +268,49 @@ final class PetAgentsController {
     /// nothing to do sixty times a second, so it does not run.
     private func updateTicking() {
         let isNeeded = characters.contains { $0.placement != .notch }
-        guard isNeeded != (tickTimer != nil) else { return }
-        guard isNeeded else {
-            tickTimer?.invalidate()
-            tickTimer = nil
-            return
-        }
-        let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.tick() }
-        RunLoop.main.add(t, forMode: .common)
-        tickTimer = t
+        guard isNeeded != (link != nil) else { return }
+        link?.invalidate()
+        link = nil
+        guard isNeeded, let screen = activeScreen ?? NSScreen.screens.first else { return }
+        link = screen.displayLink(target: self, selector: #selector(tick))
+        link?.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        link?.add(to: .main, forMode: .common)
+    }
+
+    /// The display it kept time with may be gone.
+    @objc private func screensChanged() {
+        link?.invalidate()
+        link = nil
+        updateTicking()
     }
 
     var activeScreen: NSScreen? {
         if pinnedScreenIndex >= 0, pinnedScreenIndex < NSScreen.screens.count {
             return NSScreen.screens[pinnedScreenIndex]
         }
-        return NSScreen.main
+        return NSScreen.screens.first(where: screenHasDock) ?? NSScreen.main
     }
 
     private func screenHasDock(_ screen: NSScreen) -> Bool {
         return screen.visibleFrame.origin.y > screen.frame.origin.y
     }
 
-    func tick() {
+    @objc private func tick(_ link: CADisplayLink) {
         guard let screen = activeScreen else { return }
-
-        let screenWidth = screen.frame.width
+        // When this will be seen, so that steps are as even as the display's pictures.
+        let now = link.targetTimestamp
         let dockX: CGFloat
         let dockWidth: CGFloat
         let dockTopY: CGFloat
 
         if screenHasDock(screen) {
-            (dockX, dockWidth) = getDockIconArea(screenWidth: screenWidth)
+            dockWidth = min(self.dockWidth(at: now), screen.frame.width)
+            dockX = screen.frame.midX - dockWidth / 2
             dockTopY = screen.visibleFrame.origin.y
         } else {
             let margin: CGFloat = 40.0
             dockX = screen.frame.origin.x + margin
-            dockWidth = screenWidth - margin * 2
+            dockWidth = screen.frame.width - margin * 2
             dockTopY = screen.frame.origin.y
         }
 
@@ -316,7 +318,6 @@ final class PetAgentsController {
         lastDockX = dockX
         lastDockWidth = dockWidth
 
-        let now = CACurrentMediaTime()
         let context = PlacementContext(
             screen: screen,
             dockX: dockX,
@@ -363,11 +364,8 @@ final class PetAgentsController {
             strat.update(char, context: context)
         }
 
-        // Per-tick refresh of the sprite transform (flip + hover wave + bump
-        // squash). Doing this once at the end of the tick — rather than at
-        // every state change — means hover/bump animations are continuous
-        // and we don't need each placement strategy to remember to call it.
-        for char in activeChars { char.applySpriteTransform(now: now) }
+        // Once everybody is where they belong, our own pets act on it.
+        for char in activeChars { char.tickFigure() }
 
         // (Pets pass through each other on the dock — no greet-on-collision,
         //  no sibling separation.)
@@ -388,7 +386,7 @@ final class PetAgentsController {
     }
 
     deinit {
-        tickTimer?.invalidate()
+        link?.invalidate()
         if let shiftFlagsLocalMonitor {
             NSEvent.removeMonitor(shiftFlagsLocalMonitor)
         }

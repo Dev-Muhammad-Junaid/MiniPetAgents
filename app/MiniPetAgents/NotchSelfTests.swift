@@ -14,6 +14,7 @@ enum NotchSelfTest {
         section("menu"); menu(expect)
         section("words, plans and questions"); content(expect)
         section("first launch"); welcome(expect)
+        section("live pets"); livePets(expect)
     }
 
     private static func layout(_ expect: Expect) {
@@ -179,20 +180,72 @@ enum NotchSelfTest {
         expect(Welcome.pairs(for: []).map(\.slug) == ["pip"], "one pet even with no agent installed")
         expect(!Welcome.greeting(for: Welcome.pairs(for: []), found: []).hasAgents, "and it says an agent is missing")
         for slug in Welcome.starters {
-            let rows = Welcome.folder.map { PetPack.rows(PetState.allCases, from: $0.appendingPathComponent(slug)) } ?? [:]
-            expect(rows.count == PetState.allCases.count, "\(slug) comes with the app and has every movement")
-            let usual = PetPack.usualRows(of: slug)
-            expect(rows.allSatisfy { $0.value.frames.count > (usual[$0.key]?.frames.count ?? .max) }, "\(slug) moves more smoothly than its usual sheet")
-            expect((Array(rows.values) + Array(usual.values)).allSatisfy { row in !row.frames.contains { SpriteHitGeometry.isBlank($0) } }, "\(slug) never blinks out")
-            expect((Array(rows.values) + Array(usual.values)).allSatisfy { row in !row.frames.contains(where: isCutOff) }, "\(slug) is never cut off at the edge of the picture")
-            expect(rows.values.allSatisfy { (60 / $0.fps).truncatingRemainder(dividingBy: 1) == 0 }, "\(slug) shows every frame for the same time")
+            let rows = Welcome.folder(of: slug).map { PetPack.rows(PetState.allCases, from: $0) } ?? [:]
+            expect(rows.count == PetState.allCases.count, "\(slug) comes with the app, with a sheet that has every movement")
+            expect(rows.values.allSatisfy { row in !row.frames.contains { SpriteHitGeometry.isBlank($0) } }, "\(slug)'s sheet has no empty frame")
+            expect(rows.values.allSatisfy { row in !row.frames.contains { isCutOff($0) } }, "\(slug) is never cut off in its sheet")
         }
         guard let pip = Welcome.folder(of: "pip") else { return }
         func quickest(_ work: () -> Void) -> Double {
             (0..<3).map { _ in let began = CACurrentMediaTime(); work(); return CACurrentMediaTime() - began }.min() ?? 0
         }
-        let once = quickest { _ = PetPack.loadImage(at: pip.appendingPathComponent("smooth/idle.webp")) }
-        expect(quickest { _ = PetPack.rows([.idle], from: pip) } < once * 6, "a movement is decoded once, not again for each of its frames")
+        let once = quickest { _ = PetPack.loadImage(at: pip.appendingPathComponent("spritesheet.png")) }
+        expect(quickest { _ = PetPack.rows([.idle], from: pip) } < once * 3, "a movement is decoded once, not again for each of its frames")
+    }
+
+    /// The pets that are drawn as they move.
+    private static func livePets(_ expect: Expect) {
+        let source = Bundle.main.url(forResource: "Pets", withExtension: "msl").flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+        expect(!source.isEmpty && PuppetRenderer.settings(in: source) == Pose.names, "the app and the shader have the same settings, in the same order")
+        guard let draw = PuppetRenderer.shared else { return print("    skip  no graphics card to draw live pets with") }
+        expect(Welcome.starters.allSatisfy { LivePet.of($0)?.name == $0 }, "the pets that come with the app are drawn live")
+        let other = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try? FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try? Data(#"{"id": "pip", "displayName": "Pip"}"#.utf8).write(to: other.appendingPathComponent("pet.json"))
+        expect(LivePet(folder: other) == nil, "somebody else's pet called Pip keeps its own pictures")
+        try? FileManager.default.removeItem(at: other)
+
+        let acts: [Act] = [.rest, .work, .ask, .done, .fail, .wave, .hop, .sleep, .held, .flung, .walk(1), .walk(-1), .dash(1), .dash(-1)]
+        let steady = ["moveX", "moveY", "wide", "tall", "lean", "bend", "roll", "droop", "melt", "gloom", "busy", "pawL", "pawR"].compactMap { Pose.names.firstIndex(of: $0) }
+        let places: [(PetFit, CGFloat, String)] = [(.snug, 44, "in the notch"), (.window, 80, "on the desktop")]
+        for who in LivePet.allCases {
+            var cut: [String] = [], blank: [String] = [], leaps: [String] = []
+            for (i, act) in acts.enumerated() {
+                var puppet = Puppet(who, doing: acts[(i + 5) % acts.count], seed: UInt64(i + 1))
+                for _ in 0..<(40 + 7 * i) { puppet.step(1 / 60) }
+                puppet.perform(act)
+                for step in 0..<150 {
+                    let before = puppet.pose
+                    puppet.step(1 / 60)
+                    if let far = steady.max(by: { abs(puppet.pose[$0] - before[$0]) < abs(puppet.pose[$1] - before[$1]) }), abs(puppet.pose[far] - before[far]) > 0.17 {
+                        leaps.append("\(Pose.names[far]) in \(act)")
+                    }
+                    guard step % 12 == 5 else { continue }
+                    for (fit, height, place) in places {
+                        let side = height + 2 * fit.margin(height), size = CGSize(width: side, height: side)
+                        guard let image = draw.picture(fit.pose(puppet.pose, height: height, margin: fit.margin(height), in: size, scale: 1)) else { blank.append("\(act)"); continue }
+                        if SpriteHitGeometry.isBlank(image) { blank.append("\(act) \(place)") }
+                        if isCutOff(image) { cut.append("\(act) \(place)") }
+                    }
+                }
+            }
+            func list(_ found: [String]) -> String { found.isEmpty ? "" : ": " + Set(found).sorted().joined(separator: ", ") }
+            expect(cut.isEmpty, "\(who.name) is never cut off, in the notch or on the desktop" + list(cut))
+            expect(blank.isEmpty, "\(who.name) never blinks out" + list(blank))
+            expect(leaps.isEmpty, "\(who.name) flows from one thing into the next" + list(leaps))
+            let turn = Puppet.loop(who, .work, count: 6), again = Puppet.loop(who, .work, count: 12)
+            expect(steady.allSatisfy { abs(turn[1][$0] - again[2][$0]) < 0.05 }, "\(who.name) repeats exactly in a sheet")
+        }
+        var iris = Puppet(.iris)
+        for _ in 0..<(75 * 30) { iris.step(1 / 30) }
+        expect(iris.act == .sleep, "a pet nobody needs dozes off")
+        iris.isWanted = true
+        for _ in 0..<30 { iris.step(1 / 30) }
+        expect(iris.act == .rest, "and wakes up when somebody comes near")
+        let figure = PuppetFigure(.moss, slug: "test", doing: .rest, fit: .window)
+        figure.settle(in: CGRect(x: 0, y: 0, width: 96, height: 96))
+        expect(figure.covers(CGPoint(x: 48, y: 36), in: CGSize(width: 96, height: 96)) && !figure.covers(CGPoint(x: 6, y: 90), in: CGSize(width: 96, height: 96)),
+               "a click on the pet counts, and one beside it goes through")
     }
 
     /// Whether anything is drawn on the outermost pixels, which means that the

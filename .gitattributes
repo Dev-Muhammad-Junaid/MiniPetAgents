@@ -1,0 +1,2 @@
+# Compiled when the app starts. The ending keeps Xcode from asking for its Metal download.
+*.msl linguist-language=Metal

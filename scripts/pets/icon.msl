@@ -1,0 +1,72 @@
+// The app's icon: the notch wakes up.
+//
+// One black silhouette, one material and two eyes, like the pets. studio.swift
+// compiles this after Pets.msl, whose shapes and light it uses, and it reads a few
+// settings of Pose in its own way:
+//
+//     pet     what to draw: 0 everything, 1 the notch, 2 the ground behind it
+//     gloom   0 by day, 1 by night
+//     openL, openR, turn, nod, swing     eyes, gaze and tail, for a logo that moves
+//     lift    how far the notch is still up inside the edge, 0 to 1 (moveY)
+//
+// Units: the icon goes from -1 to 1 both ways, and y points up.
+
+static float weld(float a, float b, float r) { float2 u = max(float2(r - a, r - b), 0.0); return max(r, min(a, b)) - length(u); }     // two shapes, with a round corner where they meet
+
+static float tail(float2 p, constant Pose &u) {                  // down from the body, then round in a hook
+    const float2 centre = float2(0.602, -0.420); const float wide = 0.222; float2 q = p - centre;
+    float a = atan2(q.y, q.x); if (a < TAU * 0.25) a += TAU;
+    float t = saturate((a - TAU * 0.5) / (TAU * 0.5 + 0.42 + 0.5 * u.swing)), r = mix(wide, 0.176, smoothstep(0.1, 1.0, t)); a = TAU * 0.5 + (TAU * 0.5 + 0.42 + 0.5 * u.swing) * t;
+    return min(limb(p, float2(0.350, -0.12), centre - float2(wide, 0), 0.114, 0.108), length(q - r * float2(cos(a), sin(a))) - mix(0.108, 0.076, t));
+}
+static float body(float2 p, constant Pose &u) { return weld(slab(p - float2(0, 0.60 + 1.35 * u.moveY), float2(0.732, 0.874), 0.40), 0.975 - p.y, 0.33); }
+static float awake(float2 p, constant Pose &u) { return weld(body(p, u), tail(p - float2(0, 1.35 * u.moveY), u), 0.070); }
+static float3 ground(float2 p, constant Pose &u) {
+    float t = saturate(0.5 + 0.50 * dot(p, float2(0.30, 0.90)));
+    float3 day = t < 0.45 ? mix(rgb(0xFF3D88), rgb(0xFF6F5C), smoothstep(0.0, 0.45, t)) : mix(rgb(0xFF6F5C), rgb(0xFFB62E), smoothstep(0.45, 1.0, t));
+    float3 night = mix(rgb(0x2A0B1D), rgb(0x5B2130), smoothstep(-0.1, 1.0, t));
+    float2 q = (p - float2(-0.35, -0.75)) / float2(1.1, 0.7);
+    day = mix(day, rgb(0xFF86B8), 0.42 * exp(-dot(q, q))); night = mix(night, rgb(0x7A2C4C), 0.45 * exp(-dot(q, q)));
+    return mix(day, night, u.gloom);
+}
+// A lamp in the studio, mirrored as a long soft lens: `across` is how steep the surface is there, `about` which way it faces.
+static float lamp(float2 n, float about, float reach, float across, float wide, float soft) {
+    float a = atan2(n.y, n.x) - about; a -= TAU * round(a / TAU); float t = a / reach, w = wide * sqrt(saturate(1.0 - t * t));
+    return smoothstep(w + soft, w - soft, abs(length(n) - across)) * smoothstep(0.0, wide * 0.7, w);
+}
+static float4 icon(float2 p, float px, constant Pose &u) {
+    int layer = int(u.pet); float4 out = layer == 1 ? float4(0) : float4(ground(p, u), 1);
+    float d = awake(p, u);
+    if (layer != 2) {
+        // Its shadow on the ground.
+        float far = max(awake(p - float2(-0.015, -0.055), u), 0.0);
+        out = over(out, mix(rgb(0x8A1038), rgb(0x12030A), u.gloom), 0.40 * exp(-far * 11.0));
+    }
+    if (layer == 2 || d > px) return out;
+    // How it swells: like the pets, with more care, because there is time.
+    const float e = 0.006; float2 g = float2(awake(p + float2(e, 0), u) - d, awake(p + float2(0, e), u) - d) / e; float steep = max(length(g), 0.35), sum = d; float2 fine = 0, wide = 0; g /= steep;
+    for (int ring = 0; ring < 5; ring++) for (int i = 0; i < 16; i++) {
+        float a = (i + 0.5 * ring) * TAU / 16.0, size = 0.040 * (ring + 1); float2 o = float2(cos(a), sin(a)); float s = awake(p + o * size, u); sum += s; fine += s * o / size; wide += s * o * size;
+    }
+    float edge = -d / steep, deep = max(0.012 - sum / 81.0, 0.0);
+    float2 lean = mix(fine / 40.0, wide / 0.704, smoothstep(0.02, -0.14, body(p, u))), n = lean / max(1.0, length(lean)) * saturate(1.0 - deep / 0.46); float m = length(n);
+    const float2 light = float2(0.60, 0.80);
+    float3 c = mix(rgb(0x0B090C), rgb(0x2B2529), 0.75 * smoothstep(-0.5, 1.0, p.y) * smoothstep(1.0, 0.2, m));
+    float3 around = ground(p + 0.6 * n, u);
+    c = mix(c, around, mix(0.34, 0.62, u.gloom) * pow(m, 6.0));                                                       // black glass shows what is around it, at the edge
+    c = mix(c, mix(around, float3(1), 0.55), bell(edge - 0.007, 0.009) * (0.20 + 0.60 * smoothstep(-0.1, 1.0, dot(g, light)) + 0.30 * smoothstep(0.4, 1.0, -dot(g, light))));
+    c = mix(c, float3(1), 0.13 * lamp(n, 0.10, 1.25, 0.46, 0.20, 0.16));                                              // lamps: a big soft one on the right,
+    c = mix(c, float3(1), 0.80 * lamp(n, 0.12, 0.80, 0.55, 0.075, 0.030));                                            // the bright core of it,
+    c = mix(c, float3(1), 0.10 * lamp(n, 3.05, 0.90, 0.62, 0.16, 0.12));                                              // and a dim one on the left
+    for (int s = -1; s <= 1; s += 2) {
+        float open = saturate(s < 0 ? u.openL : u.openR); float2 r = float2(mix(0.185, 0.155, open), max(0.262 * open, 0.030)) * u.big;
+        float2 q = p - float2(-0.054 + 0.5 * u.turn + s * 0.240, 0.250 + 0.4 * u.nod + 1.35 * u.moveY); float k = mix(slab(q, r, min(r.x, r.y)), oval(q, r), smoothstep(0.0, 0.5, open));
+        c = mix(c, float3(0), 0.55 * smoothstep(0.05, 0.0, k));
+        c = mix(c, mix(rgb(0xDCD5EE), float3(1), smoothstep(-1.1, -0.1, q.y / r.y)), fill(k, px));
+    }
+    return over(out, c, fill(d, px));
+}
+fragment float4 logo(float4 at [[position]], constant Pose &u [[buffer(0)]]) {
+    float4 c = 0; for (int i = 0; i < 16; i++) { float2 o = (float2(i % 4, i / 4) + 0.5) / 4.0 - 0.5; c += icon(float2(at.x + o.x - u.w * 0.5, u.h * 0.5 - at.y - o.y) / (u.w * 0.5), 2.0 / u.w, u); }
+    return c / 16.0;
+}

@@ -36,6 +36,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
             AgentSelfTest.run(only: only, timeout: timeout)
         }
+        PuppetRenderer.warmUp()
         if CommandLine.arguments.contains("--self-test-features") {
             NSApp.setActivationPolicy(.prohibited)
             FeatureSelfTest.run()

@@ -160,6 +160,7 @@ enum FeatureSelfTest {
         print("")
         spritePacks()
         hitGeometry()
+        walking()
         preferences()
         matchers()
         brokenPacks()
@@ -192,10 +193,7 @@ enum FeatureSelfTest {
                 guard let frames = pack.frames[state] else {
                     fail("\(pet.slug): missing \(state.rawValue)"); continue
                 }
-                // The usual sheet has a set number of frames. A smooth pet has more.
-                let smooth = pack.metadata.animations[state]?.strip != nil
-                expect(smooth ? frames.count > expected : frames.count == expected,
-                       "\(pet.slug) \(state.rawValue): \(frames.count) frames, expected \(smooth ? "more than " : "")\(expected)")
+                expect(frames.count == expected, "\(pet.slug) \(state.rawValue): \(frames.count) frames, expected \(expected)")
 
                 // The blank-frame bug: a padded cell inside the animation makes
                 // the pet vanish for a beat at the end of every cycle.
@@ -210,6 +208,41 @@ enum FeatureSelfTest {
                        : "\(pet.slug) \(state.rawValue): blank frame(s) at \(blank) — pet will blink out")
             }
         }
+    }
+
+    /// Pets once trod on the spot for three seconds, and crossed the display in one.
+    private static func walking() {
+        section("walking")
+        let from = CGPoint(x: 100, y: 40), to = CGPoint(x: 400, y: 240), frame: CGFloat = 1.0 / 60
+        var walk = Walk(from: from, to: to), last = from, steps: [CGFloat] = []
+        while !walk.isOver, steps.count < 2000 {
+            // Hurries for a while in the middle.
+            walk.step(frame, pace: (120..<200).contains(steps.count) ? 120 : 60)
+            steps.append(hypot(walk.place.x - last.x, walk.place.y - last.y))
+            last = walk.place
+        }
+        expect(hypot(walk.place.x - to.x, walk.place.y - to.y) < 0.01, "a walk ends exactly where it was meant to")
+        expect(steps.prefix(12).reduce(0, +) > 2, "it sets off at once")
+        expect(steps.max() ?? 0 <= 120 * frame + 0.001, "nobody is faster than their legs")
+        expect(zip(steps, steps.dropFirst()).allSatisfy { abs($0 - $1) < 0.12 }, "it never jumps, even when it starts or stops running")
+        expect((150...420).contains(steps.count), "and it takes about as long as the way is far: \(steps.count) frames")
+        walk = Walk(from: from, to: to)
+        for _ in 0..<60 { walk.step(frame, pace: 60) }
+        let here = walk.place
+        walk.stop()
+        walk.step(frame, pace: 60)
+        expect(hypot(walk.place.x - here.x, walk.place.y - here.y) < 0.2, "held up, it carries on from where it stood")
+        walk = Walk(from: from, to: from)
+        expect(walk.isOver && walk.place == from, "a walk to where it already is, is over")
+
+        let name = "mpa-selftest-dock", settings = UserDefaults(suiteName: name)
+        settings?.removePersistentDomain(forName: name)
+        settings?.set(Array(repeating: "app", count: 12), forKey: "persistent-apps")
+        expect(PetAgentsController.dockWidth(from: settings) > 700, "a Dock nobody has resized is as wide as what is in it")
+        settings?.set(96.0, forKey: "tilesize")
+        expect(PetAgentsController.dockWidth(from: settings) > 1_400, "and a large one is wider")
+        settings?.removePersistentDomain(forName: name)
+        expect(PetAgentsController.dockWidth(from: settings) >= 240, "an empty one still has room for a pet")
     }
 
     private static func hitGeometry() {
@@ -347,14 +380,11 @@ enum FeatureSelfTest {
                "a pack with no spritesheet is skipped")
         expect(PetPack.load(from: makeCase("badsheet", json: "{\"id\":\"x\"}", sheet: true)) == nil,
                "an undecodable spritesheet is skipped")
-        for numbers in ["\"from\":5,\"to\":2", "\"row\":0,\"frames\":-1", "\"strip\":\"idle.webp\",\"frames\":-3",
-                        "\"strip\":\"idle.webp\",\"frames\":999999999"] {
+        for numbers in ["\"from\":5,\"to\":2", "\"row\":0,\"frames\":-1", "\"row\":0,\"frames\":999999999"] {
             expect(PetPack.load(from: makeCase("numbers", json: "{\"animations\":{\"idle\":{\(numbers)}}}", sheet: true)) == nil,
                    "impossible frame numbers are skipped: \(numbers)")
         }
         expect(PetState.allCases.allSatisfy { PetState.resolve($0.rawValue) == $0 }, "every movement is known by its own name")
-        let nosy = PetAnimation.decode(value: ["strip": "../../../secret.png", "frames": 2], defaultRow: 0, cols: 8)
-        expect(nosy?.strip == "secret.png", "a pet can only name pictures in its own folder")
         expect(PetPack.load(from: root.appendingPathComponent("does-not-exist")) == nil,
                "a missing directory is skipped")
     }

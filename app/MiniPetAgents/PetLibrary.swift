@@ -135,6 +135,7 @@ final class PetLibrary {
     }
 
     func rescan() {
+        defer { LivePet.forget() }
         let root = Self.rootURL
         let fm = FileManager.default
         guard let entries = try? fm.contentsOfDirectory(at: root,

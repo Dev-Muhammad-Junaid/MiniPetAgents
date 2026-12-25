@@ -2,9 +2,10 @@ import SwiftUI
 import AppKit
 import QuartzCore
 
-/// Plays one row of a pet's sprite sheet.
+/// A pet, doing something. Our own pets are drawn live, by `PuppetFigure`. Pets
+/// from petdex play a row of their sprite sheet.
 ///
-/// The whole loop is handed to Core Animation once, as a keyframe animation
+/// The whole loop of a sheet is handed to Core Animation once, as a keyframe animation
 /// that steps between frames, and the window server plays it from there. The
 /// app does no work per frame, which is what makes a shelf full of moving pets
 /// affordable. Redrawing them from a timer was costing about 3% of a core
@@ -31,6 +32,7 @@ struct SpriteView: NSViewRepresentable {
 
 final class SpriteLayerView: NSView {
     private let sprite = CALayer()
+    private var figure: PuppetFigure?
     private var shown: (slug: String, state: PetState, playing: Bool)?
 
     override init(frame: NSRect) {
@@ -54,11 +56,17 @@ final class SpriteLayerView: NSView {
         CATransaction.setDisableActions(true)
         sprite.frame = bounds
         CATransaction.commit()
+        figure?.settle(in: bounds)
     }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         sprite.contentsScale = window?.backingScaleFactor ?? 2
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if figure != nil { PuppetStage.shared.wake() }
     }
 
     /// Clicks belong to the SwiftUI button around the pet.
@@ -69,8 +77,11 @@ final class SpriteLayerView: NSView {
         if shown?.slug != slug {
             sprite.removeAllAnimations()
             sprite.contents = nil
+            figure?.layer.removeFromSuperlayer()
+            figure = nil
         }
         shown = (slug, state, playing)
+        if let who = LivePet.of(slug) { return perform(who, Act(state)) }
         if let strip = SpriteCache.shared.strip(slug: slug, state: state) { return play(strip, playing) }
         // Whatever the pet was doing stays on screen until the new row is
         // ready, so it never blinks out between two actions. One that has only
@@ -80,6 +91,19 @@ final class SpriteLayerView: NSView {
             guard let self, let shown = self.shown, shown == (slug, state, playing),
                   let strip = SpriteCache.shared.strip(slug: slug, state: state) else { return }
             self.play(strip, playing)
+        }
+    }
+
+    private func perform(_ who: LivePet, _ act: Act) {
+        guard let shown else { return }
+        if let figure {
+            figure.isPlaying = shown.playing
+            figure.perform(act)
+        } else {
+            let new = PuppetFigure(who, slug: shown.slug, doing: act, isPlaying: shown.playing)
+            layer?.addSublayer(new.layer)
+            figure = new
+            needsLayout = true
         }
     }
 
@@ -127,7 +151,7 @@ final class SpriteCache {
     /// Decode a row in the background, then call back on the main thread.
     func request(slug: String, state: PetState, _ done: @escaping () -> Void = {}) {
         let k = key(slug, state)
-        guard strips[k] == nil else { return done() }
+        guard strips[k] == nil, LivePet.of(slug) == nil else { return done() }
         guard let folder = PetLibrary.shared.pet(slug: slug)?.folderURL ?? Welcome.folder(of: slug) ?? Petdex.folder(ofPreview: slug) else { return }
         waiting[k, default: []].append(done)
         guard waiting[k]?.count == 1 else { return }
@@ -165,7 +189,7 @@ final class SpriteCache {
 
     /// Decode now and wait for it, for snapshots and tests.
     func loadNow(slug: String, states: [PetState]) {
-        guard let folder = PetLibrary.shared.pet(slug: slug)?.folderURL else { return }
+        guard LivePet.of(slug) == nil, let folder = PetLibrary.shared.pet(slug: slug)?.folderURL else { return }
         for (state, row) in PetPack.rows(states, from: folder) {
             strips[key(slug, state)] = Strip(frames: row.frames, duration: Double(row.frames.count) / max(1, row.fps))
         }

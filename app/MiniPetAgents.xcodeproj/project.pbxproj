@@ -8,6 +8,9 @@
 
 /* Begin PBXBuildFile section */
 		A10000010000000000000001 /* LilAgentsApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000001 /* LilAgentsApp.swift */; };
+		A10000010000000000000066 /* PuppetStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000066 /* PuppetStage.swift */; };
+		A10000010000000000000065 /* PuppetRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000065 /* PuppetRenderer.swift */; };
+		A10000010000000000000064 /* Puppet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000064 /* Puppet.swift */; };
 		A10000010000000000000063 /* SessionSelfTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000063 /* SessionSelfTests.swift */; };
 		A10000010000000000000062 /* SessionWatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000062 /* SessionWatcher.swift */; };
 		A10000010000000000000061 /* HookServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000061 /* HookServer.swift */; };
@@ -40,6 +43,7 @@
 		A10000010000000000000010 /* Sounds in Resources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000010 /* Sounds */; };
 		A1000001000000000000F001 /* StarterPets in Resources */ = {isa = PBXBuildFile; fileRef = A1000002000000000000F001 /* StarterPets */; };
 		A1000001000000000000F002 /* ClaudePlugin in Resources */ = {isa = PBXBuildFile; fileRef = A1000002000000000000F002 /* ClaudePlugin */; };
+		A1000001000000000000F003 /* Pets.msl in Resources */ = {isa = PBXBuildFile; fileRef = A1000002000000000000F003 /* Pets.msl */; };
 		A10000010000000000000020 /* PopoverTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000020 /* PopoverTheme.swift */; };
 		A10000010000000000000021 /* CharacterContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000021 /* CharacterContentView.swift */; };
 		A10000010000000000000022 /* ClaudeSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000022 /* ClaudeSession.swift */; };
@@ -67,6 +71,9 @@
 
 /* Begin PBXFileReference section */
 		A10000020000000000000001 /* LilAgentsApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LilAgentsApp.swift; sourceTree = "<group>"; };
+		A10000020000000000000066 /* PuppetStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PuppetStage.swift; sourceTree = "<group>"; };
+		A10000020000000000000065 /* PuppetRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PuppetRenderer.swift; sourceTree = "<group>"; };
+		A10000020000000000000064 /* Puppet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Puppet.swift; sourceTree = "<group>"; };
 		A10000020000000000000063 /* SessionSelfTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionSelfTests.swift; sourceTree = "<group>"; };
 		A10000020000000000000062 /* SessionWatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionWatcher.swift; sourceTree = "<group>"; };
 		A10000020000000000000061 /* HookServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HookServer.swift; sourceTree = "<group>"; };
@@ -101,6 +108,7 @@
 		A10000020000000000000010 /* Sounds */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Sounds; sourceTree = "<group>"; };
 		A1000002000000000000F001 /* StarterPets */ = {isa = PBXFileReference; lastKnownFileType = folder; path = StarterPets; sourceTree = "<group>"; };
 		A1000002000000000000F002 /* ClaudePlugin */ = {isa = PBXFileReference; lastKnownFileType = folder; path = ClaudePlugin; sourceTree = "<group>"; };
+		A1000002000000000000F003 /* Pets.msl */ = {isa = PBXFileReference; lastKnownFileType = text; path = Pets.msl; sourceTree = "<group>"; };
 		A10000020000000000000020 /* PopoverTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PopoverTheme.swift; sourceTree = "<group>"; };
 		A10000020000000000000021 /* CharacterContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CharacterContentView.swift; sourceTree = "<group>"; };
 		A10000020000000000000022 /* ClaudeSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeSession.swift; sourceTree = "<group>"; };
@@ -150,6 +158,9 @@
 			isa = PBXGroup;
 			children = (
 				A10000020000000000000001 /* LilAgentsApp.swift */,
+				A10000020000000000000066 /* PuppetStage.swift */,
+				A10000020000000000000065 /* PuppetRenderer.swift */,
+				A10000020000000000000064 /* Puppet.swift */,
 				A10000020000000000000063 /* SessionSelfTests.swift */,
 				A10000020000000000000062 /* SessionWatcher.swift */,
 				A10000020000000000000061 /* HookServer.swift */,
@@ -204,6 +215,7 @@
 				A10000020000000000000010 /* Sounds */,
 				A1000002000000000000F001 /* StarterPets */,
 				A1000002000000000000F002 /* ClaudePlugin */,
+				A1000002000000000000F003 /* Pets.msl */,
 				A10000020000000000000003 /* Info.plist */,
 				A10000020000000000000004 /* MiniPetAgents.entitlements */,
 			);
@@ -287,6 +299,7 @@
 				A10000010000000000000010 /* Sounds in Resources */,
 				A1000001000000000000F001 /* StarterPets in Resources */,
 				A1000001000000000000F002 /* ClaudePlugin in Resources */,
+				A1000001000000000000F003 /* Pets.msl in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -298,6 +311,9 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000010000000000000001 /* LilAgentsApp.swift in Sources */,
+				A10000010000000000000066 /* PuppetStage.swift in Sources */,
+				A10000010000000000000065 /* PuppetRenderer.swift in Sources */,
+				A10000010000000000000064 /* Puppet.swift in Sources */,
 				A10000010000000000000063 /* SessionSelfTests.swift in Sources */,
 				A10000010000000000000062 /* SessionWatcher.swift in Sources */,
 				A10000010000000000000061 /* HookServer.swift in Sources */,

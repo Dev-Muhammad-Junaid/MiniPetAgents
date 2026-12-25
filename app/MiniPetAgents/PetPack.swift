@@ -53,7 +53,6 @@ struct PetPack {
     /// Load a pack from a folder. Returns nil if `pet.json` or the
     /// spritesheet are missing or unreadable.
     static func load(from folderURL: URL) -> PetPack? {
-        if let pack = smoothPack(from: folderURL) { return pack }
         let fm = FileManager.default
         let slug = folderURL.lastPathComponent
 
@@ -89,50 +88,11 @@ struct PetPack {
                        metadata: metadata, frames: frames, previewFrame: preview)
     }
 
-    /// Our own pets carry a second set of pictures, one for each movement, with
-    /// several times the frames. The usual sheet stays beside them, for other
-    /// apps that read the same folder.
-    static func smoothFolder(in folder: URL) -> URL? {
-        let smooth = folder.appendingPathComponent("smooth", isDirectory: true)
-        return FileManager.default.fileExists(atPath: smooth.appendingPathComponent("pet.json").path) ? smooth : nil
-    }
-
-    private static func smoothPack(from folderURL: URL) -> PetPack? {
-        guard let folder = smoothFolder(in: folderURL), let info = metadata(in: folder) else { return nil }
-        let states = PetState.allCases, lock = NSLock()
-        var frames: [PetState: [NSImage]] = [:]
-        DispatchQueue.concurrentPerform(iterations: states.count) { i in
-            guard let row = cut([states[i]], of: info, in: folder)[states[i]] else { return }
-            let images = row.frames.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
-            lock.withLock { frames[states[i]] = images }
-        }
-        guard frames.count == states.count else { return nil }
-        return PetPack(slug: folderURL.lastPathComponent, folderURL: folderURL,
-                       metadata: info, frames: frames, previewFrame: frames[.idle]?.first)
-    }
-
-    /// The first resting frame, for lists of pets. Loading the whole pet for it
-    /// would keep every movement in memory for the sake of a thumbnail.
-    static func preview(from folderURL: URL) -> NSImage? {
-        guard let frame = rows([.idle], from: folderURL)[.idle]?.frames.first else { return nil }
-        return NSImage(cgImage: frame, size: NSSize(width: frame.width, height: frame.height))
-    }
-
     /// Some movements of a pet, each frame copied into a bitmap of its own. A
     /// cropped image keeps the whole decoded sheet alive behind it, 11 MB per
     /// pet, and the notch only ever needs a row or two.
     static func rows(_ states: [PetState], from folderURL: URL) -> [PetState: (frames: [CGImage], fps: Double)] {
-        if let folder = smoothFolder(in: folderURL), let info = metadata(in: folder) {
-            let found = cut(states, of: info, in: folder)
-            if found.count == Set(states).count { return found }
-        }
-        return metadata(in: folderURL).map { cut(states, of: $0, in: folderURL) } ?? [:]
-    }
-
-    /// What another app would see of one of our own pets.
-    static func usualRows(of slug: String) -> [PetState: (frames: [CGImage], fps: Double)] {
-        guard let folder = Welcome.folder(of: slug), let info = metadata(in: folder) else { return [:] }
-        return cut(PetState.allCases, of: info, in: folder)
+        metadata(in: folderURL).map { cut(states, of: $0, in: folderURL) } ?? [:]
     }
 
     private static func metadata(in folder: URL) -> PetMetadata? {
@@ -145,10 +105,8 @@ struct PetPack {
         lazy var sheet = sheetURL(in: folder).flatMap(loadImage(at:))
         for state in states {
             guard let anim = info.animations[state] else { continue }
-            // A movement has either a picture of its own or a place in the sheet.
-            let strip = anim.strip.flatMap { decodeImageIO(at: folder.appendingPathComponent($0)) }
-            guard let picture = anim.strip == nil ? sheet : strip else { continue }
-            let cols = anim.strip == nil ? info.gridCols : anim.frames.count, rows = anim.strip == nil ? info.rows(of: picture) : 1
+            guard let picture = sheet else { continue }
+            let cols = info.gridCols, rows = info.rows(of: picture)
             guard cols > 0, rows > 0 else { continue }
             let w = picture.width / cols, h = picture.height / rows
             guard w > 0, h > 0 else { continue }
@@ -326,10 +284,6 @@ struct PetAnimation {
     let frames: [Int]
     /// Frames per second.
     let fps: Double
-    /// A picture of its own for this movement, frames side by side, instead of
-    /// a place in the shared sheet.
-    var strip: String? = nil
-
     /// More than any real pet has. A damaged file must not ask for a billion.
     private static let mostFrames = 600
 
@@ -337,10 +291,6 @@ struct PetAnimation {
         // Shape A: { row: 0, frames: 8, fps: 8 }
         if let obj = value as? [String: Any] {
             let fps = (obj["fps"] as? Double) ?? 8
-            if let strip = obj["strip"] as? String, let count = obj["frames"] as? Int, (1...mostFrames).contains(count) {
-                // The name only: a pet's pictures are in the pet's own folder.
-                return PetAnimation(frames: Array(0..<count), fps: fps, strip: (strip as NSString).lastPathComponent)
-            }
             if let frameList = obj["frameIndices"] as? [Int] {
                 return PetAnimation(frames: frameList, fps: fps)
             }
@@ -412,9 +362,8 @@ final class SpriteAnimator {
         frameIndex = 0
         lastFrameTime = CACurrentMediaTime()
 
-        // A few resting frames look nervous at full speed. A smooth pet has
-        // enough of them to breathe at its own pace.
-        if Self.slowLoopStates.contains(state), pack.metadata.animations[state]?.strip == nil {
+        // A few resting frames look nervous at full speed.
+        if Self.slowLoopStates.contains(state) {
             currentFps = min(currentFps, Self.slowLoopFps)
         }
         advanceFramesWithTimer = true

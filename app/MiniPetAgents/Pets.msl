@@ -1,0 +1,399 @@
+// Pip, Moss, Ember, Iris and Bolt.
+//
+// Each pet is one silhouette in one material, with two eyes. Nothing here is a
+// picture: a silhouette is a function that says how far a point is from its edge,
+// and a material decides the colour from that. So a pet is sharp at any size, and
+// any part of it can move.
+//
+//     shapes        circles, slabs, drops and how they melt together
+//     silhouettes   jelly ghost, moss, flame, cat, screen
+//     relief        how a flat silhouette swells, for the light to fall on
+//     materials     jelly, plush, molten glass, pearl, lights behind glass
+//     extras        badge, sparks, sleep
+//
+// Puppet.swift moves them. It fills in Pose, and has the same list in the same
+// order, so a new setting is added in both. Units: a body is about 1.7 wide, y
+// points up. This is Metal, compiled when the app starts; the name ends in .msl so
+// that Xcode leaves it alone and nobody needs its separate Metal download.
+#include <metal_stdlib>
+using namespace metal;
+
+struct Pose {
+    float w, h, unit, atX, atY;                 // the picture and the pet's place in it, in pixels. unit=60
+    float pet, beat;                            // beat runs from 0 to 1 and starts again: everything that repeats fits into it
+    float moveX, moveY, wide, tall;             // wide=1 tall=1
+    float lean, bend, roll;
+    float turn, nod;                            // where the face points, -1 to 1
+    float openL, openR, big, smile;             // eyes: openL=1 openR=1 big=1
+    float lid, slant;                           // a heavy lid, and its angle: up in the middle is sad
+    float swing, droop, topL, topR;             // whatever is loose on top: leaves, ears, tongues of flame, an aerial
+    float pawL, pawR, waveL, waveR;             // how far a paw is out, and its angle
+    float busy, gloom, sheen, melt;
+    float badge, badgeS, cheer, sleep, shadow;  // badge: 1 needs you, 2 done, 3 something new
+};
+
+constant float TAU = 6.28318531;
+
+// ---- shapes
+static float smin(float a, float b, float k) { float h = max(k - abs(a - b), 0.0) / k; return min(a, b) - h * h * h * k / 6.0; }
+static float smax(float a, float b, float k) { return -smin(-a, -b, k); }
+static float2 spin(float2 p, float a) { float s = sin(a), c = cos(a); return float2(c * p.x - s * p.y, s * p.x + c * p.y); }
+static float oval(float2 p, float2 r) { float a = length(p / r), b = length(p / (r * r)); return a * (a - 1.0) / max(b, 1e-4); }
+static float slab(float2 p, float2 b, float r) { float2 q = abs(p) - b + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }
+static float puff(float2 p, float2 r, float n) { return (pow(pow(abs(p.x) / r.x, n) + pow(abs(p.y) / r.y, n), 1.0 / n) - 1.0) * r.y; }
+static float limb(float2 p, float2 a, float2 b, float ra, float rb) { float2 q = p - a, v = b - a; float h = saturate(dot(q, v) / dot(v, v)); return length(q - v * h) - mix(ra, rb, h); }
+static float drop(float2 p, float r1, float r2, float h) {      // a circle drawn out upwards into a small one
+    p.x = abs(p.x); float b = (r1 - r2) / h, a = sqrt(max(1.0 - b * b, 0.0)), k = dot(p, float2(-b, a));
+    return k < 0.0 ? length(p) - r1 : k > a * h ? length(p - float2(0, h)) - r2 : dot(p, float2(a, b)) - r1;
+}
+static float corner(float2 p, float2 a, float2 b, float2 c) {    // a triangle
+    float2 e0 = b - a, e1 = c - b, e2 = a - c, v0 = p - a, v1 = p - b, v2 = p - c;
+    float2 q0 = v0 - e0 * saturate(dot(v0, e0) / dot(e0, e0)), q1 = v1 - e1 * saturate(dot(v1, e1) / dot(e1, e1)), q2 = v2 - e2 * saturate(dot(v2, e2) / dot(e2, e2));
+    float s = sign(e0.x * e2.y - e0.y * e2.x);
+    float2 d = min(min(float2(dot(q0, q0), s * (v0.x * e0.y - v0.y * e0.x)), float2(dot(q1, q1), s * (v1.x * e1.y - v1.y * e1.x))), float2(dot(q2, q2), s * (v2.x * e2.y - v2.y * e2.x)));
+    return -sqrt(d.x) * sign(d.y);
+}
+static float hash(float2 p) { float3 q = fract(float3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+static float noise(float2 p) { float2 i = floor(p), f = p - i; f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + float2(1, 0)), f.x), mix(hash(i + float2(0, 1)), hash(i + 1.0), f.x), f.y); }
+static float bell(float x, float width) { x /= width; return exp(-x * x); }
+
+// ---- colour, mixed as it is displayed, like a drawing program does
+static float3 rgb(int x) { return float3((x >> 16) & 255, (x >> 8) & 255, x & 255) / 255.0; }
+static float3 three(float3 a, float3 b, float3 c, float t) { t = saturate(t); return t < 0.5 ? mix(a, b, smoothstep(0.0, 1.0, t * 2.0)) : mix(b, c, smoothstep(0.0, 1.0, t * 2.0 - 1.0)); }
+static float4 over(float4 under, float3 c, float a) { a = saturate(a); return float4(c * a + under.rgb * (1.0 - a), a + under.a * (1.0 - a)); }
+static float fill(float d, float px) { return smoothstep(px * 0.5, -px * 0.5, d); }
+
+// ---- silhouettes
+static float paws(float2 p, float2 from, constant Pose &u) {
+    float d = 1e3;
+    if (u.pawL > 0.01) { float2 a = float2(-from.x, from.y); d = limb(p, a, a + 0.56 * u.pawL * float2(-cos(u.waveL), sin(u.waveL)), 0.19, 0.135); }
+    if (u.pawR > 0.01) { float2 a = from; d = min(d, limb(p, a, a + 0.56 * u.pawR * float2(cos(u.waveR), sin(u.waveR)), 0.19, 0.135)); }
+    return d;
+}
+static float ghost(float2 p, constant Pose &u) {
+    float2 q = p; q.x /= 1.0 + 0.34 * u.melt * smoothstep(-0.1, -0.9, p.y);
+    float w = 0.79 + 0.045 * smoothstep(-0.05, -0.80, q.y);
+    float d = q.y > 0.20 ? length(q - float2(0, 0.20)) - w : abs(q.x) - w;
+    d = smax(d, -0.70 - q.y, 0.16);
+    float hem = 1e3, deep = 0.585 - 0.05 * u.melt;
+    for (int i = -1; i <= 1; i++) hem = min(hem, length(q - float2(i * 0.555, -deep + 0.026 * sin(TAU * u.beat * 2.0 + i * 1.7) - 0.10 * u.swing * i)) - 0.285);
+    d = smin(d, hem, 0.12);
+    if (u.busy > 0.01) for (int i = 0; i < 2; i++) {             // simmering: now and then a drop swells, comes loose and floats off
+        float f = fract(u.beat * 2.0 + i * 0.44), out = smoothstep(0.02, 0.20, f), free = max(f - 0.16, 0.0);
+        float2 c = float2((i == 0 ? -0.26 : 0.22) + 0.05 * sin(TAU * free + i * 2.0), mix(0.66, i == 0 ? 1.04 : 1.07, out) + 0.60 * free);
+        float r = (i == 0 ? 0.165 : 0.135) * u.busy * smoothstep(0.0, 0.05, f) * smoothstep(0.92, 0.34, f) - 0.012;
+        if (r > 0.0) d = smin(d, length(p - c) - r, 0.16 * smoothstep(0.36, 0.22, f) + 0.01);
+    }
+    return smin(d, paws(p, float2(0.60, -0.12), u), 0.12);
+}
+static float moss(float2 p, constant Pose &u) { return puff(p + float2(0, 0.17), float2(0.86 - 0.10 * smoothstep(-0.57, 0.58, p.y), 0.74), 2.35); }
+static float flame(float2 p, constant Pose &u) {
+    p.y += 0.19; float up = max(p.y - 0.05, 0.0), sway = u.swing * 0.22 * up * up;
+    float2 q = p; q.x -= 0.34 * up * up - 0.20 * up * up * up + sway;       // the big tongue leans right and curls back at its tip
+    float big = drop(q, 0.74, 0.050, max(0.80, 1.22 + 0.42 * u.topR - 0.52 * u.droop));
+    float2 s = p - float2(-0.40, 0.06); float su = max(s.y, 0.0); s.x -= 0.62 * su * (su - 1.0) + sway * 1.4;
+    float little = drop(s, 0.25, 0.045, max(0.24, 0.66 + 0.40 * u.topL - 0.44 * u.droop)) * 0.86;
+    return smin(smin(big, little, 0.10), paws(p, float2(0.58, -0.05), u), 0.12);
+}
+static float ear(float2 p, constant Pose &u) {                   // one of Iris's ears, in its own place
+    float s = p.x < 0.0 ? -1.0 : 1.0; p.x = abs(p.x - 0.05 * u.turn);
+    float2 e = spin(p - float2(0.55 + 0.02 * u.droop, 0.20 - 0.20 * u.droop), 0.05 * s * u.swing + 0.95 * u.droop - 0.30 * (s < 0.0 ? u.topL : u.topR));
+    return corner(e, float2(0.150, -0.10), mix(float2(-0.34, 0.14), float2(-0.18, 0.04), u.droop), float2(0.120, 0.60)) - 0.090;
+}
+static float cat(float2 p, constant Pose &u) {
+    return smin(smin(puff(p + float2(0, 0.19), float2(0.90, 0.72), 2.45), ear(p, u), 0.10), paws(p, float2(0.66, -0.30), u), 0.12);
+}
+static float box(float2 p, constant Pose &u) { return puff(p + float2(0, 0.12), float2(0.84, 0.76), 5.0); }
+static float shape(float2 p, constant Pose &u) {
+    switch (int(u.pet)) { case 0: return ghost(p, u); case 1: return moss(p, u); case 2: return flame(p, u); case 3: return cat(p, u); default: return box(p, u); }
+}
+
+// ---- relief
+struct Relief { float edge, in, steep; float2 out, n; };        // edge: depth into the shape. n: slope across the picture, 1 at the edge, 0 on top
+static Relief relief(float2 p, float d, float swell, constant Pose &u) {
+    Relief r; const float e = 0.010;
+    float2 g = float2(shape(p + float2(e, 0), u) - d, shape(p + float2(0, e), u) - d) / e; r.steep = max(length(g), 0.35);
+    r.edge = -d / r.steep; r.out = g / r.steep;
+    float sum = d; float2 lean = 0;                             // smooth, so light bends gently where two shapes meet
+    for (int ring = 0; ring < 2; ring++) for (int i = 0; i < 5; i++) {
+        float a = (i + 0.5 * ring) * TAU / 5.0, size = ring == 0 ? 0.085 : 0.17; float2 o = float2(cos(a), sin(a));
+        float s = shape(p + o * size, u); sum += s; lean += s * o / size;
+    }
+    r.in = max(0.012 - sum / 11.0, 0.0); lean /= 5.0;
+    r.n = lean / max(1.0, length(lean)) * saturate(1.0 - r.in / swell); return r;
+}
+// A window of the studio, mirrored where the surface faces it: between two angles, and between two slopes.
+static float window(float2 n, float from, float to, float low, float high, float soft) {
+    float r = length(n), a = atan2(n.y, n.x); if (a < from - TAU * 0.5) a += TAU;
+    return smoothstep(low - soft, low + soft, r) * smoothstep(high + soft, high - soft, r) * smoothstep(from - soft * 1.6, from + soft * 1.6, a) * smoothstep(to + soft * 1.6, to - soft * 1.6, a);
+}
+constant float2 SUN = float2(-0.622, 0.783);
+
+// ---- the face
+struct Eye { float2 at, r; float open, side; };
+static Eye eyeAt(int side, float2 centre, float gap, float dome, constant Pose &u) {
+    float a = side * gap + u.turn * 0.62; Eye e; e.side = side;
+    e.at = centre + float2(sin(a) * dome, sin(u.nod * 0.5) * dome * 0.8);
+    e.open = side < 0 ? u.openL : u.openR; e.r = float2(0.118 * cos(a) / cos(gap), 0.200) * u.big; return e;
+}
+static float eyeShape(float2 q, Eye e, constant Pose &u) {
+    float o = saturate(e.open); e.r.y *= 1.0 - 0.75 * u.smile; float2 r = float2(e.r.x * mix(1.35, 1.0, o), max(e.r.y * o, 0.029));
+    q.y -= (3.4 * min(q.x * q.x, r.x * r.x) - 0.03) * smoothstep(0.25, 0.0, o) * u.sleep;                          // asleep, a closed eye hangs in a curve
+    float d = mix(slab(q, r, min(r.x, r.y)), oval(q, r), smoothstep(0.0, 0.5, o));
+    if (u.lid > 0.0) d = smax(d, dot(q - float2(0, e.r.y * (1.0 - 2.0 * u.lid)), normalize(float2(e.side * u.slant, 1.0))), 0.03);
+    if (u.smile > 0.0) {                                        // an arch
+        float2 a = float2(abs(q.x), q.y + 0.055) / u.big, k = float2(0.932, 0.362); const float R = 0.125;
+        d = mix(d, ((k.y * a.x > k.x * a.y ? length(a - k * R) : abs(length(a) - R)) - 0.036) * u.big, u.smile);
+    }
+    return d;
+}
+static float3 glossyEyes(float3 c, float2 p, float px, float2 at, float gap, float dome, float3 ink, float3 below, float3 shadow, float3 rim, float ruffle, constant Pose &u) {
+    for (int s = -1; s <= 1; s += 2) {
+        Eye eye = eyeAt(s, at, gap, dome, u); float2 q = p - eye.at; float y = q.y / eye.r.y, k = eyeShape(q, eye, u) + ruffle * smoothstep(0.2, -0.9, y);
+        float open = smoothstep(0.35, 0.8, eye.open) * (1.0 - smoothstep(0.0, 0.5, u.smile)) * (1.0 - smoothstep(0.30, 0.45, u.lid));
+        c = mix(c, shadow, 0.42 * smoothstep(0.09, 0.0, k));
+        c = mix(c, rim, 0.75 * open * fill(k - 0.018, px * 2.0) * smoothstep(-0.25, -0.95, y));
+        c = mix(c, mix(mix(ink, below, open), ink, smoothstep(-1.05, -0.15, y)), fill(k, px));
+        c = mix(c, float3(1), open * fill(oval(q - float2(-0.028, 0.078 - 0.10 * u.lid) * u.big, float2(0.036, 0.046) * u.big), px * 2.0));
+        c = mix(c, float3(1), open * 0.8 * fill(length(q - float2(0.030, -0.040) * u.big) - 0.015 * u.big, px * 2.0));
+    }
+    return c;
+}
+
+// ---- materials
+// The bright line around glass and jelly, and a thin dark one outside it that keeps the edge crisp on white.
+static float3 lip(float3 c, Relief r, float3 rim, float3 dark, float depth) {
+    float facing = dot(r.out, SUN);
+    c = mix(c, rim, bell(r.edge - 0.026, 0.016) * (0.32 + 0.62 * smoothstep(-0.1, 1.0, facing) + 0.36 * smoothstep(0.55, 1.0, -facing)));
+    return mix(c, dark, depth * smoothstep(0.012, 0.0, r.edge));
+}
+static float3 jelly(float2 p, float px, Relief r, constant Pose &u) {
+    float2 n = r.n;
+    const float3 deep = rgb(0x1433D6), rim = rgb(0xEAF7FF);
+    float3 c = three(rgb(0xA98CFF), rgb(0x52B9FF), rgb(0x86B4FF), (p.y + 0.80) / 1.80);
+    c = mix(c, deep, 0.80 * smoothstep(0.05, 1.10, dot(n, float2(0.95, 0.20))));                  // deeper away from the light
+    c = mix(c, deep, 0.30 * smoothstep(0.35, 0.95, length(n)));                                    // and where you look through more of it
+    float2 pool = (p - float2(-0.06, -0.40)) / float2(0.66, 0.34); c = mix(c, rgb(0xF0A6FF), 0.78 * exp(-dot(pool, pool)));
+    c = mix(c, rim, 0.55 * smoothstep(0.45, 1.0, -n.y));                                           // light leaving along the bottom
+    c = lip(c, r, rim, mix(deep, c, 0.45), 0.55);
+    c = mix(c, float3(1), 0.26 * window(n, 1.3, 2.95, 0.42, 0.82, 0.20));
+    c = mix(c, float3(1), 0.88 * window(n, 1.80, 2.62, 0.60, 0.70, 0.050));
+    c = mix(c, float3(1), 0.75 * window(n, 2.84, 2.90, 0.62, 0.66, 0.045));
+    c = mix(c, rgb(0xBFD6FF), 0.50 * window(n, -0.60, 0.35, 0.80, 0.86, 0.045));
+    const float3 fizz[9] = { float3(-0.50, 0.10, 0.050), float3(0.42, 0.55, 0.038), float3(0.60, 0.80, 0.030), float3(0.40, 0.30, 0.021), float3(-0.60, 0.42, 0.018), float3(-0.34, 0.86, 0.019), float3(0.55, 0.05, 0.017), float3(0.02, 0.68, 0.026), float3(-0.16, 0.24, 0.016) };
+    for (int i = 0; i < 9; i++) {                                // bubbles, rising
+        float f = fract(fizz[i].y + u.beat * (u.busy > 0.5 ? 2.0 : 1.0)), s = fizz[i].z * smoothstep(0.0, 0.12, f) * smoothstep(1.0, 0.88, f);
+        float2 b = p - float2(fizz[i].x * (1.0 - 0.25 * f * f) + 0.02 * sin(TAU * (f * 2.0 + fizz[i].y)), mix(-0.66, 0.78, f)); float m = length(b);
+        c = mix(c, rim, smoothstep(px * 1.1, 0.0, abs(m - s) - px * 0.30) * (0.30 + 0.50 * saturate(dot(b / max(m, 1e-4), float2(0.6, -0.8)))) * smoothstep(0.0, 0.01, s));
+        c = mix(c, float3(1), 0.9 * fill(length(b - float2(-0.35, 0.35) * s) - s * 0.24, px * 2.0) * smoothstep(0.0, 0.01, s));
+    }
+    return glossyEyes(c, p, px, float2(0, 0.14), 0.33, 0.82, rgb(0x05030F), rgb(0x4B3BB8), deep, rim, 0.0, u);
+}
+static float3 molten(float2 p, float px, Relief r, constant Pose &u) {
+    float2 n = r.n; const float3 rim = rgb(0xFFE9C2), deep = rgb(0xC3122E);
+    float2 q = p - float2(0.0, -0.36), drift = 0.8 * float2(cos(TAU * u.beat), sin(TAU * u.beat));       // hot at the heart, cooler towards the edge and the tip
+    float heat = 1.0 - length(q / float2(0.86, q.y > 0.0 ? 1.28 : 0.72)) + 0.16 * (noise(p * float2(3.2, 2.2) + drift + float2(5.0, 5.0)) - 0.5) + 0.10 * u.busy - 0.42 * u.gloom;
+    float3 c = heat < 0.30 ? mix(rgb(0xF2245C), rgb(0xFF5A1F), smoothstep(-0.12, 0.30, heat)) : heat < 0.56 ? mix(rgb(0xFF5A1F), rgb(0xFFB21E), smoothstep(0.30, 0.56, heat)) : mix(rgb(0xFFB21E), rgb(0xFFF4B8), smoothstep(0.56, 0.98, heat));
+    c = mix(c, deep, 0.42 * smoothstep(0.35, 1.10, dot(n, float2(0.95, 0.10))));
+    c = mix(c, rim, 0.45 * smoothstep(0.50, 1.0, -n.y));
+    c = lip(c, r, rim, deep, 0.40);
+    c = mix(c, float3(1), 0.24 * window(n, 1.6, 3.05, 0.42, 0.84, 0.20));
+    c = mix(c, float3(1), 0.88 * window(n, 2.20, 2.86, 0.60, 0.70, 0.050));
+    c = mix(c, rgb(0xFFD9A8), 0.55 * window(n, -0.55, 0.30, 0.80, 0.86, 0.045));
+    return glossyEyes(c, p, px, float2(0, -0.13), 0.33, 0.76, rgb(0x1C0503), rgb(0x9A3412), rgb(0xE2480F), rgb(0xFFF0CC), 0.0, u);
+}
+static float3 opal(float t) {                                    // pastel stops, round and round
+    const float3 k[5] = { rgb(0xFF9FDC), rgb(0xBE97FF), rgb(0x8CC4FF), rgb(0x9CF3E4), rgb(0xE7C6FF) };
+    t = fract(t) * 5.0; int i = int(t); return mix(k[i % 5], k[(i + 1) % 5], smoothstep(0.0, 1.0, t - i));
+}
+static float3 pearl(float2 p, float px, Relief r, constant Pose &u) {
+    float2 n = r.n; const float3 shade = rgb(0x5A3BD0), rim = float3(1); const float2 away = float2(0.80, -0.60);
+    float sweep = dot(p, float2(0.26, -0.34)) + 0.16 * n.x - 0.20 * n.y + u.sheen + 0.10 * u.turn;
+    float3 c = mix(rgb(0xCFB6FF), opal(sweep + 0.12), 0.72);
+    c = mix(c, mix(rgb(0xFF6FB5), rgb(0xFFB3DC), smoothstep(0.30, 0.95, p.y)), 0.80 * smoothstep(0.035, -0.045, ear(p, u) + 0.115) * smoothstep(0.26, 0.52, p.y));
+    c = mix(c, shade, 0.58 * smoothstep(0.15, 1.10, dot(n, away)));
+    c = mix(c, opal(sweep + 0.62), 0.80 * smoothstep(0.66, 0.96, length(n)) * smoothstep(-0.1, 0.9, dot(n, away)));       // the far edge catches another colour
+    if (u.busy > 0.01) {                                         // light sweeps across
+        float at = dot(p, float2(0.86, -0.50)) + 0.10 * n.x, f = mix(-1.7, 1.9, fract(u.beat * 2.0));
+        c = mix(c, rim, u.busy * (0.72 * bell(at - f, 0.15) + 0.45 * bell(at - f + 0.34, 0.05)));
+    }
+    c = lip(c, r, rim, shade, 0.45);
+    c = mix(c, rim, 0.42 * window(n, 1.5, 2.9, 0.40, 0.78, 0.20));
+    c = mix(c, rim, 0.95 * window(n, 1.78, 2.60, 0.58, 0.68, 0.050));
+    c = mix(c, rim, 0.75 * window(n, 2.86, 2.92, 0.60, 0.64, 0.045));
+    c = mix(c, rim, 0.55 * window(n, -0.75, 0.25, 0.80, 0.85, 0.045));
+    return glossyEyes(c, p, px, float2(0, -0.10), 0.36, 0.86, rgb(0x150826), rgb(0x7C4DD6), rgb(0x7A52E0), rim, 0.0, u);
+}
+static float4 plush(float2 p, float d, float px, float dither, Relief r, constant Pose &u) {
+    const float3 dark = rgb(0x0A5B34), mid = rgb(0x2FB457), light = rgb(0xB4F25E); float4 out = 0, leaves = 0;
+    // A stem behind the fur, and two leaves that hang over it when he is sad.
+    float2 top = p - float2(0.0, 0.52); top.x -= 0.10 * u.swing * max(top.y + 0.1, 0.0);
+    out = over(out, three(rgb(0x1F7A33), rgb(0x55BC42), rgb(0xC4F47A), 0.5 - top.x * 9.0), fill(limb(top, float2(0, -0.1), float2(0.0, 0.20), 0.055, 0.042), px));
+    if (p.y > 0.1) for (int s = -1; s <= 1; s += 2) {
+        float size = s < 0 ? 0.90 : 1.04; float2 l = top - float2(0.0, 0.17); l.x *= s;
+        l = spin(l, -0.50 - 0.12 * s * u.swing - (s < 0 ? u.topL : u.topR) + 1.0 * u.droop) / size;
+        l.y += 0.55 * (l.x - 0.05) * (l.x - 0.05) - 0.02;                                          // it hangs a little under its own weight
+        const float a = 0.265, b = 0.150, rr = (a * a + b * b) / (2 * b), dd = rr - b;
+        float2 m = l - float2(0.275, 0.0), way = m / float2(0.29, 0.165); float e = max(length(m - float2(0, -dd)) - rr, length(m - float2(0, dd)) - rr) - 0.026;
+        float3 k = three(rgb(0x2E9A3A), rgb(0x7FD84A), rgb(0xD8FA84), 0.46 + 0.36 * way.y - 0.10 * way.x);
+        k = mix(k, rgb(0x1C7C35), 0.40 * smoothstep(0.045, 0.0, abs(l.y + 0.012)) * smoothstep(0.56, 0.30, l.x));   // the fold in the middle
+        k = mix(k, rgb(0xEFFFC0), 0.60 * smoothstep(0.016, 0.0, abs(l.y - 0.012)) * smoothstep(0.52, 0.05, l.x));
+        k = mix(k, rgb(0xF6FFD6), 0.80 * bell(e + 0.030, 0.014) * smoothstep(0.0, 0.8, way.y));
+        k = mix(k, float3(1), 0.55 * bell(saturate(-e / 0.13) - 0.48, 0.13) * smoothstep(0.25, 0.75, way.y) * smoothstep(-0.55, -0.1, way.x) * smoothstep(0.6, 0.1, way.x));
+        leaves = over(leaves, mix(k, rgb(0x14652E), 0.45 * smoothstep(-0.014, 0.0, e)), fill(e * size, px));
+    }
+    if (d > 0.20) return leaves + out * (1.0 - leaves.a);
+    // Every hair is a stack of dots, from its root on the body to its tip. The nearest one wins.
+    const float len = 0.125; const int N = 14;
+    float dense = clamp(u.unit / 1.9, 24.0, 64.0), tuft = noise(p * 5.5 + 3.0) - 0.5, curl = noise(p * 4.0 + 20.0) - 0.5;
+    float2 way = r.n * 1.10 + float2(0.45 * curl - 0.35 * u.swing, -0.42 + 0.30 * tuft);
+    float key = 0.5 + 0.5 * dot(r.n, float2(-0.567, 0.824)), under = smoothstep(0.1, 1.1, dot(r.n, float2(0.567, -0.824))), a = smoothstep(px, -px, 0.03 - r.edge);
+    float3 c = dark * 0.8;
+    for (int i = N - 1; i >= 0; i--) {
+        float h = (i + dither) / N; float2 q = p - way * len * h * (0.55 + 0.45 * h), g = q * dense, cell = floor(g);
+        float k1 = hash(cell), k2 = hash(cell + 31.7), tall = 0.35 + 0.65 * k1; if (h > tall) continue;
+        float t = h / tall; if (length(g - cell - 0.5 - (float2(k1, k2) - 0.5) * 0.50) > 0.66 * sqrt(1.0 - t) + 0.06 || (d > -0.20 && shape(q, u) > -0.03)) continue;
+        c = mix(mix(dark, mid, 0.30 + 0.70 * t), light, 0.06 + 0.74 * key * key * (0.35 + 0.65 * t));
+        c = mix(c, dark, 0.45 * under) * (0.88 + 0.24 * k2) * (1.0 + 0.16 * tuft); a = 1.0; break;
+    }
+    c = glossyEyes(saturate(c), p, px, float2(0, -0.12), 0.35, 0.84, rgb(0x04120A), rgb(0x3E9A4C), dark * 0.6, rgb(0x7FDD6A), 0.010 * noise(p * float2(30.0, 7.0)), u);
+    out = over(out, c, a); return leaves + out * (1.0 - leaves.a);
+}
+static float4 lights(float2 p, float d, float px, Relief r, constant Pose &u) {
+    const float3 shell = rgb(0xFFC61A), bright = rgb(0xFFF0A0), under = rgb(0xC97A00); float4 out = 0;
+    for (int s = -1; s <= 1; s += 2) {                           // arms, from behind
+        float paw = s < 0 ? u.pawL : u.pawR, wave = s < 0 ? u.waveL : u.waveR; if (paw < 0.01) continue;
+        float2 a = float2(s * 0.70, -0.28), b = a + 0.48 * paw * float2(s * cos(wave), sin(wave));
+        out = over(out, rgb(0x46464E), fill(limb(p, a, b, 0.045, 0.045), px));
+        float hand = length(p - b) - 0.125; out = over(out, mix(under, mix(shell, bright, smoothstep(0.02, -0.16, length(p - b - float2(-0.04, 0.05)) - 0.05)), smoothstep(0.0, -0.05, hand)), fill(hand, px));
+    }
+    float2 t = p - float2(0.0, 0.62); t = spin(t, 0.35 * u.swing + 0.9 * u.droop);                 // an aerial
+    out = over(out, three(rgb(0x2C2C32), rgb(0x5A5A63), rgb(0x2C2C32), 0.5 + t.x * 14.0), fill(limb(t, float2(0, -0.1), float2(0, 0.24), 0.030, 0.026), px));
+    float ball = length(t - float2(0, 0.31)) - 0.085, lamp = 0.35 + 0.65 * u.busy * (0.5 + 0.5 * sin(TAU * u.beat * 4.0));
+    out = over(out, mix(rgb(0xFF8E0A), mix(rgb(0xFFC24A), rgb(0xFFFBE0), lamp), smoothstep(0.10, -0.06, length(t - float2(-0.03, 0.34)) - 0.03)), fill(ball, px));
+    out = over(out, under, fill(shape(p + float2(0, 0.065), u), px));                                // its thickness, seen from a little above
+    if (d > px) return out;
+    float facing = dot(r.out, float2(-0.507, 0.862)), glass = d + 0.115;
+    float3 c = mix(shell, bright, 0.42 * smoothstep(-0.1, 1.0, facing) * smoothstep(0.13, 0.0, r.edge) + 0.16 * smoothstep(-0.9, 0.9, dot(p, float2(-0.507, 0.862))));
+    c = mix(c, under, 0.30 * smoothstep(0.1, 1.0, -facing));
+    c = mix(c, float3(1), 0.85 * bell(r.edge - 0.022, 0.011) * smoothstep(0.1, 1.0, facing));
+    c = mix(c, bright, 0.55 * bell(r.edge - 0.014, 0.010) * smoothstep(0.3, 1.0, -facing));
+    c = mix(c, float3(1), 0.55 * bell(r.edge - 0.060, 0.014) * smoothstep(0.86, 0.99, dot(r.out, float2(-0.776, 0.631))));
+    c = mix(c, under * 0.75, 0.60 * smoothstep(0.030, 0.0, glass)); c = mix(c, bright, 0.75 * smoothstep(0.016, 0.004, glass) * smoothstep(0.1, 1.0, -facing));
+    out = over(out, c, fill(d, px));
+    // Dots of light behind glass. Each one shows how much of an eye covers it.
+    float3 g = mix(mix(rgb(0x09080D), rgb(0x24212E), smoothstep(-0.7, 0.8, dot(p, float2(-0.53, 0.848)))), float3(0), smoothstep(0.045, 0.0, -glass) * 0.75);
+    float pitch = clamp(5.2 / u.unit, 0.092, 0.17); float2 cell = (floor((p + float2(0, 0.12)) / pitch) + 0.5) * pitch - float2(0, 0.12); float dotAt = length(p - cell);
+    float on = 0, glow = 0, inset = -(shape(cell, u) + 0.115); const float3 warm = rgb(0xFFE9A0); float3 hue = mix(warm, rgb(0xFF6A5E), u.gloom);
+    for (int s = -1; s <= 1; s += 2) {
+        Eye eye = eyeAt(s, float2(0, -0.08), 0.36, 0.78, u); eye.r *= float2(1.15, 1.10); float2 a = cell - eye.at, b = p - eye.at;
+        float k = eyeShape(a, eye, u), m = eyeShape(b, eye, u);
+        if (u.gloom > 0.01) { float2 x = abs(a), y = abs(b); k = mix(k, max(abs(x.x - x.y) * 0.7, max(x.x, x.y) - 0.13) - 0.040, u.gloom); m = mix(m, max(abs(y.x - y.y) * 0.7, max(y.x, y.y) - 0.13) - 0.040, u.gloom); }
+        on = max(on, smoothstep(pitch * 0.55, -pitch * 0.35, k)); glow += exp(-max(m, 0.0) * 11.0);
+    }
+    if (u.busy > 0.01) {                                         // a light runs around the frame
+        float at = fract(atan2(cell.x / 0.84, -(cell.y + 0.12) / 0.76) / TAU + u.beat * 2.0), ring = smoothstep(pitch * 1.35, pitch * 1.05, inset) * smoothstep(0.0, 0.03, inset);
+        on = max(on, u.busy * ring * at * at * at);
+    }
+    float idle = (0.09 + 0.10 * noise(cell * 3.0 + 1.6 * float2(cos(TAU * u.beat), sin(TAU * u.beat)))) * smoothstep(0.02, 0.07, inset);
+    g = mix(g, mix(rgb(0x6B6450), hue, on), fill(dotAt - pitch * 0.36, px * 1.2) * max(idle, on));
+    g = mix(g, float3(1), on * smoothstep(pitch * 0.22, 0.0, dotAt) * 0.9);
+    g = 1.0 - (1.0 - g) * (1.0 - mix(rgb(0xFFB000), rgb(0xFF2A1A), u.gloom) * 0.42 * saturate(glow) * smoothstep(0.0, -0.06, glass));
+    float across = dot(p - float2(-0.36, 0.26), float2(0.850, 0.527)), sheen = smoothstep(-0.02, 0.0, across) * smoothstep(0.26, 0.0, across) + 0.6 * smoothstep(0.30, 0.32, across) * smoothstep(0.38, 0.32, across);
+    g = mix(g, rgb(0xDCD8FF), 0.13 * sheen * smoothstep(-0.35, 0.55, p.y));
+    g = mix(g, rgb(0xCFC8E8), 0.50 * bell(-glass - 0.016, 0.008) * smoothstep(0.0, 1.0, facing));
+    return over(out, g, fill(glass, px));
+}
+
+// ---- extras
+static float4 sparks(float4 out, float2 p, float px, constant Pose &u) {                               // what flies off Ember at work
+    for (int i = 0; i < 7; i++) {
+        float f = fract(u.beat * 3.0 + hash(float2(i, 3.0))), x = (hash(float2(i, 7.0)) - 0.5) * 1.25, s = 0.058 * u.busy * smoothstep(0.0, 0.15, f) * (1.0 - f);
+        float d = length(p - float2(x * (1.0 + 0.25 * f) + 0.07 * sin(TAU * f + i), mix(0.42 - 0.25 * abs(x), 1.62, f))) - s;
+        out = over(out, mix(rgb(0xFFE28A), rgb(0xFF4A2A), f), fill(d, px) * smoothstep(0.0, 0.01, s)); out = over(out, rgb(0xFF8A2A), 0.22 * smoothstep(s * 2.4, 0.0, d) * smoothstep(0.0, 0.01, s));
+    }
+    return out;
+}
+static float4 smoke(float4 out, float2 p, float px, constant Pose &u) {                                // and what is left when he goes out
+    for (int i = 0; i < 3; i++) {
+        float f = fract(u.beat * 3.0 + i / 3.0), s = 0.045 + 0.105 * f;
+        float d = length(p - float2(0.10 + 0.13 * sin(TAU * (f * 0.9 + i * 0.37)) * f, mix(0.42, 1.34, f))) - s;
+        out = over(out, mix(rgb(0xB9B4C4), rgb(0x77738A), f), 0.60 * u.gloom * smoothstep(0.0, 0.2, f) * (1.0 - f) * smoothstep(s * 0.55, -s * 0.75, d));
+    }
+    return out;
+}
+static float4 stars(float4 out, float2 p, float px, constant Pose &u) {                                // a moment of joy
+    const float3 tint[5] = { rgb(0x9FE3FF), rgb(0xD6FF8A), rgb(0xFFD36A), rgb(0xFFB8F0), rgb(0xFFE27A) };
+    for (int i = 0; i < 6; i++) {
+        float a = TAU * (i + 0.35) / 6.0, far = 1.0 - pow(1.0 - u.cheer, 3.0), s = 0.15 * sin(TAU * 0.5 * saturate(u.cheer)) * (i % 2 == 0 ? 1.0 : 0.66);
+        if (s < 0.004) continue; float2 q = abs(spin(p - float2(0, -0.05) - float2(cos(a), sin(a)) * mix(0.72, i % 2 == 0 ? 1.36 : 1.22, far), 0.6 * far)) / s;
+        float d = (pow(pow(q.x, 0.55) + pow(q.y, 0.55), 1.0 / 0.55) - 1.0) * s * 0.42;
+        out = over(out, mix(float3(1), tint[int(u.pet)], 0.55), fill(d, px * 1.4));
+    }
+    return out;
+}
+static float4 snore(float4 out, float2 p, float px, constant Pose &u) {
+    for (int i = 0; i < 2; i++) {
+        float f = fract(u.beat + i * 0.5), s = mix(0.07, 0.13, f); float2 q = spin(p - float2(0.88 + 0.20 * f + 0.05 * sin(TAU * f), mix(0.48, 1.22, f)), 0.18) / s;
+        float d = min(min(limb(q, float2(-1, 1), float2(1, 1), 0.24, 0.24), limb(q, float2(1, 1), float2(-1, -1), 0.24, 0.24)), limb(q, float2(-1, -1), float2(1, -1), 0.24, 0.24)) * s;
+        out = over(out, rgb(0xC9D3E8), u.sleep * sin(TAU * 0.5 * f) * fill(d, px));
+    }
+    return out;
+}
+static float2 pinnedAt(constant Pose &u) { return int(u.pet) == 3 ? float2(0.90, 0.38) : float2(0.70, 0.66); }
+static float4 pinned(float4 out, float2 p, float px, constant Pose &u) {
+    float s = u.badgeS; if (s < 0.02) return out;
+    float2 q = (p - pinnedAt(u)) / s; float d = length(q) - 0.235, k = 1e3; int kind = int(u.badge + 0.5);
+    out *= smoothstep(-px, px, (d - 0.052) * s);                                                     // a gap all around it
+    const float3 body = kind == 1 ? rgb(0xFFA51F) : kind == 2 ? rgb(0x1FC98E) : rgb(0x2E9BFF), top = kind == 1 ? rgb(0xFFD873) : kind == 2 ? rgb(0x8CF5C8) : rgb(0x9ADCFF);
+    float3 c = mix(body, top, smoothstep(-0.20, 0.22, dot(q, SUN))); c = mix(c, body * 0.80, 0.55 * smoothstep(0.05, 0.24, dot(q, -SUN)));
+    c = mix(c, top, 0.75 * bell(d + 0.022, 0.012) * (0.4 + 0.6 * smoothstep(0.0, 0.2, dot(q, SUN))));
+    if (kind == 1) k = min(limb(q, float2(0, 0.105), float2(0, -0.010), 0.034, 0.026), length(q - float2(0, -0.105)) - 0.033);
+    if (kind == 2) k = min(limb(q, float2(-0.095, 0.0), float2(-0.025, -0.075), 0.030, 0.030), limb(q, float2(-0.025, -0.075), float2(0.105, 0.080), 0.030, 0.030));
+    c = mix(c, kind == 1 ? rgb(0x4A2300) : float3(1), fill(k * s, px));
+    if (kind == 3) c = mix(c, float3(1), 0.9 * fill((oval(q - float2(-0.075, 0.085), float2(0.055, 0.038))) * s, px * 2.0));
+    return over(out, c, fill(d * s, px));
+}
+
+// ---- the picture
+constant float GROUND = -0.90;
+struct Spot { float2 pin, p; };                                 // a point beside the pet, and the same point before it leans and stretches
+static Spot spot(float2 at, constant Pose &u) {
+    Spot s; s.pin = float2(at.x - u.atX, u.atY - at.y) / u.unit - float2(u.moveX, u.moveY);
+    float2 p = s.pin; p.y -= GROUND; p = spin(p, u.roll); p.x -= u.lean * p.y + u.bend * p.y * p.y; p /= float2(u.wide, u.tall); p.y += GROUND; s.p = p; return s;
+}
+// Whether anything beside the pet itself can be here.
+static bool hasExtras(float2 p, float px, constant Pose &u) {
+    return (u.badgeS >= 0.02 && length(p - pinnedAt(u)) < 0.30 * u.badgeS + 2.0 * px) || (u.shadow > 0.0 && abs(p.y + u.moveY - GROUND) < 0.22)
+        || (u.sleep > 0.01 && p.x > 0.60 && p.y > 0.25) || (u.cheer > 0.0 && u.cheer < 1.0 && length(p) > 0.50) || (int(u.pet) == 2 && max(u.busy, u.gloom) > 0.01 && p.y > 0.0 && abs(p.x) < 1.0);
+}
+static float4 pet(Spot at, float dither, bool isPlain, Relief r, constant Pose &u) {
+    float px = 1.0 / (u.unit * min(u.wide, u.tall)); float2 p = at.p, pin = at.pin; float4 out = 0;
+    if (u.shadow > 0.0 && !isPlain) { float2 s = (pin - float2(0, GROUND - 0.03 - u.moveY)) / float2(0.80 * u.wide, 0.075); out = over(out, float3(0), u.shadow * exp(-dot(s, s) * 1.6) * smoothstep(0.7, 0.0, u.moveY)); }
+    float d = shape(p, u); int who = int(u.pet); r.edge = -d / r.steep;
+    float4 body = 0;
+    if (who == 1) { if (d < 0.75) body = plush(p, d, px, dither, r, u); }
+    else if (who == 4) { if (d < 0.75) body = lights(p, d, px, r, u); }
+    else if (d < px) body = float4(who == 0 ? jelly(p, px, r, u) : who == 2 ? molten(p, px, r, u) : pearl(p, px, r, u), 1.0) * fill(d, px);
+    if (u.gloom > 0.0 && who != 4) body.rgb = mix(body.rgb, (dot(body.rgb, float3(0.30, 0.59, 0.11)) * float3(0.80, 0.86, 1.0)) * 0.92, 0.62 * u.gloom);
+    out = body + out * (1.0 - body.a); px = 1.0 / u.unit; if (isPlain) return out;
+    if (who == 2 && u.busy > 0.01) out = sparks(out, pin, px, u);
+    if (who == 2 && u.gloom > 0.01) out = smoke(out, pin, px, u);
+    if (u.cheer > 0.0 && u.cheer < 1.0) out = stars(out, pin, px, u);
+    if (u.sleep > 0.01) out = snore(out, pin, px, u);
+    return pinned(out, pin, px, u);
+}
+
+vertex float4 corners(uint i [[vertex_id]]) { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); }
+// Four samples a pixel along every edge, and one inside, where whatever is drawn has soft
+// edges of its own. How the surface swells hardly changes within a pixel: that is worked out once.
+fragment float4 portrait(float4 at [[position]], constant Pose &u [[buffer(0)]]) {
+    const float swell[5] = { 0.62, 0.85, 0.66, 0.62, 0.30 }, reach[5] = { 0, 0.20, 0, 0, 0 }, around[5] = { 0, 0.75, 0, 0, 0.75 };
+    int who = int(u.pet); float px = 1.0 / u.unit; Spot mid = spot(at.xy, u); float d = shape(mid.p, u); bool isPlain = !hasExtras(mid.pin, px, u);
+    if (isPlain && d > around[who] + 2.0 * px) return 0;
+    Relief r = { 0, 0, 1, 0, 0 }; if (d < reach[who] + 2.0 * px) r = relief(mid.p, d, swell[who], u);
+    const float2 four[4] = { float2(-0.125, -0.375), float2(0.375, -0.125), float2(-0.375, 0.125), float2(0.125, 0.375) };
+    int n = isPlain && d < -2.0 * px && u.unit > 40.0 && who != 1 ? 1 : 4;
+    float4 c = 0; for (int i = 0; i < n; i++) c += pet(spot(at.xy + (n == 1 ? 0.0 : four[i]), u), (i + 0.5) / 4.0, isPlain, r, u);
+    return c / float(n);
+}
