@@ -128,8 +128,8 @@ Legend: **[A]** automated · **[M]** manual · **[S]** in the smoke set.
 
 ## 7. Edge cases
 
-Most of these are automated now. The five that are not need hardware or network
-events a script can't stage: E-04 (network drop), E-07 (pet folder deleted while
+Most of these are automated now. Five need hardware or network events a script
+can't stage: E-04 (network drop), E-07 (pet folder deleted while
 running), E-09 (dock auto-hide), E-10 (display unplugged), E-11 (sleep/wake).
 
 | ID | Case | Expected |
@@ -146,6 +146,8 @@ running), E-09 (dock auto-hide), E-10 (display unplugged), E-11 (sleep/wake).
 | E-10 **[M]** | Display unplugged while a pet is on it | Pet relocates to a remaining screen |
 | E-11 **[M]** | Laptop sleep / wake | Pets still animate; sessions still usable |
 | E-12 **[A]** | Quit with a turn in flight | Session stops, busy clears, terminate is idempotent. *Orphan check itself stays manual:* `pgrep -fl codex` after quitting |
+| E-13 **[A]** | **Check for Updates…** in the menu bar, while there is no update feed | Opens the list of releases on GitHub |
+| E-14 **[M]** | `./scripts/install.sh` without Xcode, while the app is open, for a folder you can't write to, and with code that doesn't compile | Each time it says what to do, and a copy that was there before is left alone |
 
 ## Smoke set
 

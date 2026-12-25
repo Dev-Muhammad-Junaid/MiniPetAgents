@@ -63,17 +63,20 @@ to Claude Code, and turning it off removes it again.
 ## Install
 
 There is no download yet, so build it yourself. You need macOS 14 or later and
-Xcode. It is built with Xcode 27.3; older versions are untested.
+Xcode. Versions 26.3 and 27.3 are tested; older ones are not.
 
 ```bash
 git clone https://github.com/Dev-Muhammad-Junaid/MiniPetAgents.git
 cd MiniPetAgents
-open app/MiniPetAgents.xcodeproj
+./scripts/install.sh
 ```
 
-Press Run. No signing team is needed. The first time it opens, the app looks for
-the agents on your Mac and gives each one a pet. If you have pets from petdex
-already, they get the job.
+This builds the app and puts it into Applications. To update, run `git pull` and
+the script again. To work on the app instead, open `app/MiniPetAgents.xcodeproj`
+and press Run. Neither needs a signing team.
+
+The first time it opens, the app looks for the agents on your Mac and gives each
+one a pet. If you have pets from petdex already, they get the job.
 
 | Agent | Command | Get it |
 |---|---|---|
