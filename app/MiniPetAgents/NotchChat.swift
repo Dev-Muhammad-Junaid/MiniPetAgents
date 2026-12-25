@@ -7,6 +7,9 @@ enum MarkdownText {
         (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(text)
     }
+
+    /// The words alone, for VoiceOver.
+    static func plain(_ text: String) -> String { String(inline(text).characters) }
 }
 
 // MARK: - Chat
@@ -19,37 +22,46 @@ struct ChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let pet = model.front {
+            if let pet = model.front, let speaker = model.speaker {
                 header(pet)
-                Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1).padding(.horizontal, 16)
-                if let elsewhere = pet.elsewhere { visiting(pet, elsewhere) }
-                else if model.lines.isEmpty { greeting(pet) } else { transcript(pet) }
-                if let ask = model.frontAsk {
-                    AskCard(model: model, pet: pet, ask: ask).id(ask.id)
-                        .frame(height: min(model.detailHeight, 190)).padding(.horizontal, 12).padding(.bottom, 12)
-                } else if pet.elsewhere == nil {
-                    composer(pet)
+                Rectangle().fill(NotchTheme.hairline).frame(height: 1).padding(.horizontal, 16)
+                Group {
+                    if let elsewhere = speaker.elsewhere { visiting(speaker, elsewhere) }
+                    else if model.talk.lines.isEmpty { greeting(speaker) } else { transcript(speaker) }
+                }
+                .followsRow(of: model, as: speaker)
+                if let ask = model.ask(of: speaker) {
+                    AskCard(model: model, pet: speaker, ask: ask).id(ask.id)
+                        .frame(height: min(AskCard.height(of: ask.request), 236)).padding(.horizontal, 12).padding(.bottom, 12)
+                } else if speaker.elsewhere == nil {
+                    composer(speaker)
                 }
             }
         }
         .frame(height: 360)
         .notchCard()
+        .clipShape(RoundedRectangle(cornerRadius: NotchTheme.cardRadius, style: .continuous))
         .onAppear { isTyping = true }
-        .onChange(of: model.front?.id) { isTyping = true }
+        .onChange(of: model.talk.pet) { if !isTyping { isTyping = true } }
     }
 
     private func header(_ pet: NotchModel.Pet) -> some View {
         HStack(spacing: 12) {
-            SpriteView(slug: pet.sprite, state: pet.status.sprite).frame(width: 32, height: 32)
-                .opacity(model.flight == nil ? 1 : 0)
-                .overlay(alignment: .bottomTrailing) {
-                    Sigil(provider: pet.provider, tint: pet.status.color, size: 15).offset(x: 4, y: 3)
+            HStack(spacing: 12) {
+                SpriteView(slug: pet.sprite, state: pet.status.sprite).frame(width: 32, height: 32)
+                    .opacity(model.flight == nil ? 1 : 0)
+                    .overlay(alignment: .bottomTrailing) {
+                        Sigil(provider: pet.provider, tint: pet.status.color, size: 15).offset(x: 4, y: 3)
+                    }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(pet.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(NotchTheme.ink)
+                    Text(pet.status == .working ? pet.caption : "\(pet.provider.displayName) · \(pet.folder)")
+                        .font(.system(size: 11)).foregroundStyle(NotchTheme.muted).lineLimit(1).truncationMode(.middle)
                 }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(pet.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(NotchTheme.ink)
-                Text(pet.status == .working ? pet.caption : "\(pet.provider.displayName) · \(pet.folder)")
-                    .font(.system(size: 11)).foregroundStyle(NotchTheme.muted).lineLimit(1).truncationMode(.middle)
             }
+            .spoken("\(pet.name), \(pet.provider.displayName), \(pet.status == .working ? "Working, " + pet.caption : pet.status.label + ", " + pet.folder)")
+            .accessibilityAddTraits(.isHeader)
+            .followsRow(of: model, as: pet)
             Spacer()
             if model.pets.count > 1 {
                 IconButton(symbol: "chevron.left", label: "Previous pet", size: 28) { model.step(-1) }
@@ -96,8 +108,8 @@ struct ChatView: View {
         ScrollViewReader { scroller in
             ScrollView {
                 LazyVStack(spacing: 8) {
-                    ForEach(model.lines) { ChatLineView(line: $0) }
-                    if pet.status == .working, model.lines.last?.kind != .reply {
+                    ForEach(model.talk.lines) { ChatLineView(line: $0, pet: pet.name) }
+                    if pet.status == .working, model.talk.lines.last?.kind != .reply {
                         HStack(spacing: 7) {
                             PulseDot(tint: NSColor(hex: pet.status.hex), isPulsing: true).frame(width: 7, height: 7)
                             Text("\(pet.word)…").font(.system(size: 12, weight: .medium)).foregroundStyle(NotchTheme.muted)
@@ -105,12 +117,16 @@ struct ChatView: View {
                         }
                         .padding(.horizontal, 4)
                     }
-                    Color.clear.frame(height: 1).id("end")
+                    // The space below the last line belongs to the end, or it
+                    // would be left out when scrolling there.
+                    Color.clear.frame(height: 13).id("end")
                 }
-                .padding(.horizontal, 16).padding(.vertical, 12)
+                .padding(.horizontal, 16).padding(.top, 12)
             }
+            // Every conversation is read from its own end.
+            .id(pet.id)
             .defaultScrollAnchor(.bottom)
-            .onChange(of: model.lines) { scroller.scrollTo("end", anchor: .bottom) }
+            .onChange(of: model.talk) { scroller.scrollTo("end", anchor: .bottom) }
         }
         .frame(maxHeight: .infinity)
     }
@@ -122,7 +138,7 @@ struct ChatView: View {
             TextField("Ask \(pet.name)", text: $model.draft,
                       prompt: Text("Ask \(pet.name)…").foregroundStyle(NotchTheme.muted), axis: .vertical)
                 .textFieldStyle(.plain).font(.system(size: 13)).foregroundStyle(NotchTheme.ink)
-                .lineLimit(1...4).focused($isTyping)
+                .lineLimit(1...4).focused($isTyping).accessibilityLabel("Message to \(pet.name)")
                 .onSubmit { model.sendDraft(); isTyping = true }
                 .padding(.vertical, 9)
             Button {
@@ -139,6 +155,7 @@ struct ChatView: View {
         }
         .padding(.leading, 14).padding(.trailing, 5)
         .background(RoundedRectangle(cornerRadius: 17, style: .continuous).fill(Color(hex: 0x212124)))
+        .edged(RoundedRectangle(cornerRadius: 17, style: .circular))
         .padding(.horizontal, 16).padding(.bottom, 14).padding(.top, 4)
     }
 
@@ -149,6 +166,9 @@ struct ChatView: View {
 
 struct ChatLineView: View {
     let line: NotchModel.Line
+    /// Whose chat it is. Who said what shows only in its place and shade.
+    let pet: String
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         switch line.kind {
@@ -162,24 +182,29 @@ struct ChatLineView: View {
                 Text(line.text).font(.system(size: 11, design: .monospaced)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
             }
-            .foregroundStyle(NotchTheme.muted).padding(.horizontal, 4)
+            .foregroundStyle(NotchTheme.muted).padding(.horizontal, 4).spoken(line.text)
         case .error:
             HStack(alignment: .top, spacing: 7) {
                 Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).padding(.top, 2)
                 Text(line.text).font(.system(size: 12.5)).textSelection(.enabled)
                 Spacer(minLength: 0)
             }
-            .foregroundStyle(PetStatus.failed.color).padding(.horizontal, 4)
+            .foregroundStyle(PetStatus.failed.color).padding(.horizontal, 4).spoken("Problem: \(line.text)")
         case .note:
             Text(line.text).font(.system(size: 11)).foregroundStyle(NotchTheme.muted)
         }
     }
 
     private func bubble(_ fill: Color, _ ink: Color) -> some View {
-        Text(MarkdownText.inline(line.text)).font(.system(size: 13)).lineSpacing(2).foregroundStyle(ink)
+        let text = MarkdownText.inline(line.text)
+        let links = text.runs.compactMap(\.link)
+        return Text(text).font(.system(size: 13)).lineSpacing(2).foregroundStyle(ink)
             .textSelection(.enabled)
             .padding(.horizontal, 13).padding(.vertical, 8)
             .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(fill))
+            .edged(RoundedRectangle(cornerRadius: 15, style: .circular))
+            .spoken("\(line.kind == .user ? "You" : pet): \(String(text.characters))")
+            .accessibilityActions { ForEach(links, id: \.self) { link in Button("Open \(link.host() ?? link.lastPathComponent)") { openURL(link) } } }
     }
 }
 
@@ -237,6 +262,11 @@ struct ActivityRowView: View {
     let fix: () -> Void
     @State private var isHovering = false
 
+    private var said: String {
+        let time = row.startedAt.map { TurnMeta.said((row.endedAt ?? NotchMotion.clock(.now)).timeIntervalSince($0), row.usage) }
+        return ["\(row.petName), \(row.provider.displayName)", row.status.label, row.text, time ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
     var body: some View {
         HStack(spacing: 13) {
             ZStack {
@@ -274,8 +304,10 @@ struct ActivityRowView: View {
         .contentShape(Rectangle())
         .onHover { isHovering = $0 }
         .onTapGesture(perform: open)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(said)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(.default, open)
+        .accessibilityActions { if let remedy = row.remedy { Button(remedy.title, action: fix) } }
     }
 }

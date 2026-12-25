@@ -84,7 +84,6 @@ private struct GeneralSettings: View {
     @State private var demo = NotchDemoData.isEnabled
     @State private var display = -1
     @State private var chatStyle = PopoverTheme.current.name
-    @State private var starters = Welcome.missing
 
     var body: some View {
         Form {
@@ -115,17 +114,6 @@ private struct GeneralSettings: View {
                     Text("Fill the notch with example work. Your own history is not touched.")
                 }
             } header: { Text("App") }
-
-            if !starters.isEmpty {
-                Section {
-                    LabeledContent {
-                        Button("Add") { Welcome.install(starters); starters = Welcome.missing }
-                    } label: {
-                        Text("Original pets")
-                        Text("Pip, Moss, Ember, Iris and Bolt, drawn for this app.")
-                    }
-                }
-            }
 
             Section {
                 Picker("Chat window", selection: $chatStyle) {
@@ -175,7 +163,7 @@ private struct PetSettings: View {
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(isOn ? .isSelected : [])
                     }
-                    IconButton(symbol: "plus", label: "Add a pet", size: 36) { PetGalleryWindowController.shared.show() }
+                    IconButton(symbol: "plus", label: "Add a pet", size: 36) { AddPetWindowController.shared.show() }
                         .padding(.horizontal, 12)
                 }
                 .padding(.horizontal, 20).padding(.vertical, 10)
@@ -183,8 +171,11 @@ private struct PetSettings: View {
             if let slug = chosen, let pet = PetLibrary.shared.pet(slug: slug) {
                 PetForm(pet: pet, controller: controller).id(slug)
             } else {
-                ContentUnavailableView("No pets yet", systemImage: "pawprint",
-                                       description: Text("Add one from the gallery to begin."))
+                ContentUnavailableView {
+                    Label("No pets yet", systemImage: "pawprint")
+                } actions: {
+                    Button("Add a Pet…") { AddPetWindowController.shared.show() }
+                }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: PetLibrary.didChange)) { _ in
@@ -217,7 +208,7 @@ private struct PetForm: View {
                 Picker("Agent", selection: $provider) {
                     Text("App default (\(AgentProvider.current.displayName))").tag(AgentProvider?.none)
                     Divider()
-                    ForEach(AgentProvider.selectableCases, id: \.self) { Text($0.displayName).tag(AgentProvider?.some($0)) }
+                    ForEach(AgentProvider.allCases, id: \.self) { Text($0.displayName).tag(AgentProvider?.some($0)) }
                 }
                 LabeledContent("Works in") {
                     HStack {
@@ -308,7 +299,7 @@ private struct PetForm: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This deletes the pet's folder and settings from this Mac. You can add it again from the gallery.")
+            Text("This deletes the pet's folder and settings from this Mac. You can add it again under Add a Pet.")
         }
     }
 
@@ -380,13 +371,13 @@ private struct AgentSettings: View {
     var body: some View {
         Form {
             Section {
-                ForEach(AgentProvider.selectableCases, id: \.self) { AgentRow(provider: $0, state: check.state($0)) }
+                ForEach(AgentProvider.allCases, id: \.self) { AgentRow(provider: $0, state: check.state($0)) }
             } footer: {
                 Text("Your pets use the command line tools already on this Mac, signed in as you. This app never sees your passwords or keys.")
             }
             Section {
                 Picker("Default agent", selection: $standard) {
-                    ForEach(AgentProvider.selectableCases, id: \.self) { Text($0.displayName).tag($0) }
+                    ForEach(AgentProvider.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
             } footer: { Text("Any pet can be given a different agent on the Pets page.") }
             Section {

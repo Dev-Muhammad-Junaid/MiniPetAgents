@@ -1,6 +1,7 @@
 {
-  "description" : "The one on the icon. Calm, curious, first to say hello.",
-  "displayName" : "Pip",
-  "id" : "pip",
-  "spritesheetPath" : "spritesheet.png"
+  "description": "Jelly all the way through. Gets bubbly when there is something to think about.",
+  "displayName": "Pip",
+  "id": "pip",
+  "spritesheetPath": "spritesheet.png",
+  "live": "pip"
 }

@@ -1,6 +1,7 @@
 {
-  "description" : "Runs warm. Best with a deadline.",
-  "displayName" : "Ember",
-  "id" : "ember",
-  "spritesheetPath" : "spritesheet.png"
+  "description": "Runs hot. The harder the job, the more sparks.",
+  "displayName": "Ember",
+  "id": "ember",
+  "spritesheetPath": "spritesheet.png",
+  "live": "ember"
 }

@@ -57,7 +57,7 @@ final class AgentCheck {
     func state(_ p: AgentProvider) -> State { states[p] ?? .checking }
 
     func run() {
-        for provider in AgentProvider.selectableCases {
+        for provider in AgentProvider.allCases {
             if states[provider] == nil { states[provider] = .checking }
             Task { @MainActor in self.states[provider] = await Self.look(for: provider) }
         }
@@ -71,15 +71,9 @@ final class AgentCheck {
 
     @MainActor
     static func find(_ provider: AgentProvider) async -> String? {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        for name in provider.binaryCandidates {
-            let places = ["\(home)/.local/bin/\(name)", "/opt/homebrew/bin/\(name)", "/usr/local/bin/\(name)"]
-            let found = await withCheckedContinuation { c in
-                ShellEnvironment.findBinary(name: name, fallbackPaths: places) { c.resume(returning: $0) }
-            }
-            if let found { return found }
+        await withCheckedContinuation { c in
+            ShellEnvironment.resolve { _ in c.resume(returning: ShellEnvironment.find(provider.binaryCandidates)) }
         }
-        return nil
     }
 
     /// The first thing that looks like a version: "2.1.355 (Claude Code)",
@@ -101,8 +95,8 @@ final class AgentCheck {
             return reads(r.output, yes: "logged in as", no: "not logged in")
         case .gemini:
             return await Subprocess.run(path, ["login", "--status"]).map { $0.status == 0 }
-        case .copilot:
-            // Copilot offers no way to ask without starting a session.
+        case .copilot, .opencode:
+            // Copilot has no way to say. OpenCode has models that need no account.
             return nil
         }
     }

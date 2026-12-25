@@ -15,8 +15,8 @@ Free, open source, and nothing leaves your Mac except what you ask your agents.
 ## What it does
 
 Mini Pet Agents gives the coding agents on your Mac a place to live: the notch.
-Each agent is a small animated pet. It runs while it works, raises a hand when
-it needs you, and shows a tick when it is done.
+Each agent is a small animated pet. It gets busy while it works, raises a hand
+when it needs you, and jumps for joy when it is done.
 
 ![A Claude session from Terminal, shown in the notch](docs/notch-session.png)
 
@@ -24,12 +24,15 @@ it needs you, and shows a tick when it is done.
 |---|---|
 | **See every Claude session** | Sessions you start in a terminal, an editor or the Claude app get a pet while they work. Nothing to set up. |
 | **Answer from the notch** | Allow or refuse a command, approve a plan or answer a question without finding the right window. Optional, and off until you turn it on. |
-| **Chat with any agent** | Claude Code, Codex, Copilot and Cursor, each through the command line tool you already have and are signed in to. |
-| **Ask first by default** | Each pet can ask before acting, edit files freely, or have full access. You choose per pet. |
+| **See what you agree to** | The question shows the change itself, line by line, or the whole command and everything sent along with it. "Allow in this chat" says what it covers. |
+| **Chat with any agent** | Claude Code, Codex, Cursor, Gemini, Copilot and OpenCode, each through the command line tool you already have. |
+| **Ask first by default** | Each pet can ask before acting, edit files freely, or have full access. You choose per pet. Codex, Cursor and Copilot can't ask from here, so they only look until you allow more. |
+| **Chats go on** | Quit the app or restart your Mac, and every chat continues where it was. An agent with nothing to do leaves after ten minutes, which frees hundreds of megabytes. |
 | **Activity** | What ran, how long it took and what it cost, across all of them. |
+| **For everyone** | VoiceOver reads every state and says when a pet needs you. Increase Contrast, Reduce Motion and Differentiate Without Colour are followed. |
 | **Out of the way** | Closed, it is just your notch, and clicks go straight through. |
 
-![A pet asking before it runs a command](docs/notch-asking.png)
+![A pet asking before it changes a file, with the change itself](docs/notch-asking.png)
 
 ## Using it
 
@@ -69,29 +72,52 @@ open app/MiniPetAgents.xcodeproj
 ```
 
 Press Run. No signing team is needed. The first time it opens, the app looks for
-the agents on your Mac and gives each one a pet.
+the agents on your Mac and gives each one a pet. If you have pets from petdex
+already, they get the job.
 
 | Agent | Command | Get it |
 |---|---|---|
 | Claude Code | `claude` | [claude.com/claude-code](https://claude.com/claude-code) |
 | Codex | `codex` | `npm i -g @openai/codex` |
-| Copilot | `copilot` | `npm i -g @github/copilot` |
 | Cursor | `cursor-agent` | [cursor.com/cli](https://cursor.com/cli) |
+| Gemini | `agy` | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` |
+| Copilot | `copilot` | `npm i -g @github/copilot` |
+| OpenCode | `opencode` | [opencode.ai](https://opencode.ai) |
+
+Gemini and OpenCode are spoken to in the
+[Agent Client Protocol](https://agentclientprotocol.com). Another agent that
+knows it needs little more than a name and a colour in
+[AgentSession.swift](app/MiniPetAgents/AgentSession.swift).
+
+Gemini writes to your Mac's own temporary folder without asking, whatever the
+pet may do. That is its own rule. Everywhere else it asks.
 
 ## The pets
 
-![Pip, Moss, Ember, Iris and Bolt](docs/pets.png)
+![Pip, Moss, Ember, Iris and Bolt](docs/pets.webp)
 
-Pip, Moss, Ember, Iris and Bolt were made for this app. They are drawn by
-[a script](scripts/draw-pets.swift), so you can change them or add your own:
+Pip, Moss, Ember, Iris and Bolt were made for this app. Each is one shape, one
+material and two eyes, and the app draws them live instead of playing pictures.
+So they are sharp at any size, follow your pointer, lean into a swipe, dangle
+when you pick them up, and go from one mood to the next without a cut.
+
+How they look is in [Pets.msl](app/MiniPetAgents/Pets.msl), and how they move is
+in [Puppet.swift](app/MiniPetAgents/Puppet.swift). To see a change without
+starting the app, film it:
 
 ```bash
-swift scripts/draw-pets.swift app/MiniPetAgents/StarterPets
+scripts/make-pets.sh film moss.png moss "rest>work@0.4>done@1.5"
 ```
 
-The app also plays any [petdex](https://petdex.dev) pack in `~/.codex/pets/`,
-and can install them for you. Those belong to the people who made them and are
-not part of this repository.
+`scripts/make-pets.sh` on its own makes their sprite sheets, for Codex and other
+apps that show petdex pets, the app's icon and the picture above. All of it
+needs only Xcode, and `ffmpeg` for whatever moves.
+
+Press **+** in the notch to add them, or to search the thousands of pets on
+[petdex](https://petdex.dev). Those belong to the people who made them and are
+not part of this repository. The app fetches a pet's pictures and description,
+checks them, and never runs anything. Packs that are already in
+`~/.codex/pets/` show up by themselves.
 
 ## Privacy
 
@@ -105,9 +131,11 @@ The app never reads your passwords or keys.
 ```bash
 APP="path/to/Mini Pet Agents.app/Contents/MacOS/Mini Pet Agents"
 "$APP" --self-test-features    # everything that needs no account
-"$APP" --self-test-agents      # one real message to each agent you have
+"$APP" --self-test-agents      # does each agent you have answer, and remember?
+"$APP" --self-test-approvals   # do they ask, and is the answer followed?
 "$APP" --self-test-sessions    # two real Claude sessions, answered by the app
-"$APP" --snapshot-notch out/   # a picture of every state
+"$APP" --self-test-petdex      # finds, fetches and adds one real pet
+"$APP" --snapshot-notch out/   # a picture of every state; add --spoken for what VoiceOver reads
 ./scripts/check-agents.py      # are the options we pass still accepted?
 ```
 
@@ -120,9 +148,10 @@ in [the test plan](docs/TEST-PLAN.md).
 |---|---|
 | The notch | `NotchCommandCentre`, `NotchModel`, `NotchViews`, `NotchChat`, `NotchGeometry` |
 | Sessions from elsewhere | `SessionWatcher`, `HookServer`, `ClaudePlugin/` |
-| Talking to each agent | `ClaudeSession`, `CodexSession`, `CopilotSession`, `CursorSession`, `PetConversation` |
+| Talking to each agent | `AgentSession`, `AgentProcess`, `ClaudeSession`, `ACPSession`, `CodexSession`, `CopilotSession`, `CursorSession`, `PetConversation` |
 | Pets on the desktop | `WalkerCharacter`, `PlacementMode`, `BehaviorPlanner` |
-| Pets and sprites | `PetLibrary`, `PetPack`, `SpriteView`, `StarterPets/` |
+| Pets that are drawn live | `Pets.msl`, `Puppet`, `PuppetRenderer`, `PuppetStage` |
+| Pets from petdex | `PetLibrary`, `PetPack`, `SpriteView`, `AddPetWindow`, `Petdex` |
 | Settings, menu, first launch | `SettingsWindow`, `MenuBar`, `Welcome` |
 
 ## Known gaps
@@ -133,14 +162,15 @@ in [the test plan](docs/TEST-PLAN.md).
 - Only Claude Code sessions are seen from outside. Codex and others are next.
 - Questions from Claude's own helpers (subagents) can be answered only where the
   session runs.
-- Antigravity (`agy`) works but is hidden, since it is not made for short chats.
+- OpenCode works without helpers unless it has full access. They have no way to
+  ask, and would wait for good.
 
 ## License
 
 MIT — see [LICENSE](LICENSE).
 
 This project's architecture and its AI CLI session layer derive from
-**LilAgents** by Ryan Stephen (MIT). The five bundled pets were drawn
-for this app; other sprite packs belong to their petdex authors and are fetched
-at runtime, never bundled. Full attributions are
-in [NOTICE.md](NOTICE.md).
+**LilAgents** by Ryan Stephen (MIT). The five bundled pets were drawn for this
+app, with [Bloub](https://github.com/meowsora/bloub) as the example of how alive
+one shape with two eyes can be. Other pets belong to their petdex authors and are
+fetched at runtime, never bundled. Full attributions are in [NOTICE.md](NOTICE.md).

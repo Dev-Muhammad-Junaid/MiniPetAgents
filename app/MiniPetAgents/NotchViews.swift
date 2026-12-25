@@ -127,6 +127,7 @@ struct RestingView: View {
 /// pulses is a pet at work; its colour says how it is getting on.
 struct RosterCluster: View {
     let pets: [NotchModel.Pet]
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var hasSymbols
 
     var body: some View {
         let shown = Array(pets.sorted { $0.status.urgency > $1.status.urgency }.prefix(4))
@@ -135,8 +136,13 @@ struct RosterCluster: View {
             ForEach(0..<max(1, (shown.count + columns - 1) / columns), id: \.self) { r in
                 HStack(spacing: 4) {
                     ForEach(shown.dropFirst(r * columns).prefix(columns)) { pet in
-                        PulseDot(tint: NSColor(hex: pet.status.hex), isPulsing: pet.status == .working)
-                            .frame(width: 12, height: 12)
+                        if hasSymbols {
+                            Image(systemName: pet.status.symbol).font(.system(size: 9, weight: .heavy)).foregroundStyle(pet.status.color)
+                                .frame(width: 12, height: 12)
+                        } else {
+                            PulseDot(tint: NSColor(hex: pet.status.hex), isPulsing: pet.status == .working)
+                                .frame(width: 12, height: 12)
+                        }
                     }
                 }
             }
@@ -238,7 +244,7 @@ struct ModeRail: View {
                     .padding(.horizontal, 12)
                     .frame(height: 30)
                     .background {
-                        if isOn { Capsule(style: .circular).fill(NotchTheme.pill).matchedGeometryEffect(id: "pill", in: rail) }
+                        if isOn { Capsule(style: .circular).fill(NotchTheme.pill).edged(Capsule(style: .circular)).matchedGeometryEffect(id: "pill", in: rail) }
                     }
                     .overlay(alignment: .topTrailing) {
                         if mode == .pets, !isOn, !model.asks.isEmpty {
@@ -249,6 +255,7 @@ struct ModeRail: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(mode.title)
+                .accessibilityValue(mode == .pets && !isOn && !model.asks.isEmpty ? "A pet needs you" : "")
                 .accessibilityAddTraits(isOn ? .isSelected : [])
             }
         }
@@ -298,8 +305,7 @@ struct PetsView: View {
                             .lineLimit(1).truncationMode(.middle).frame(maxWidth: 320)
                         Capsule(style: .circular).fill(pet.status.color).frame(width: NotchTheme.heroRing, height: 3).padding(.top, 3)
                     }
-                    // Changes the moment the next pet is nearer, like a picker.
-                    .transaction { $0.animation = nil }
+                    .followsRow(of: model, as: pet)
                     .accessibilityHidden(true)
                 }
             }
@@ -309,16 +315,18 @@ struct PetsView: View {
             // The light belongs to the stage the pet stands on.
             .clipShape(RoundedRectangle(cornerRadius: NotchTheme.cardRadius, style: .continuous))
 
-            if model.isPetOpen, let pet = model.front {
+            if model.isPetOpen, let pet = model.speaker {
                 Group {
-                    if let ask = model.frontAsk {
+                    if let ask = model.ask(of: pet) {
                         AskCard(model: model, pet: pet, ask: ask).id(ask.id)
                     } else {
                         PetDetail(model: model, pet: pet)
                     }
                 }
+                .followsRow(of: model, as: pet)
                 .frame(height: model.detailHeight)
                 .notchCard()
+                .clipShape(RoundedRectangle(cornerRadius: NotchTheme.cardRadius, style: .continuous))
                 .transition(.opacity.combined(with: .offset(y: -10)))
             } else if let greeting = model.greeting {
                 GreetingCard(model: model, greeting: greeting)
@@ -344,16 +352,19 @@ struct CarouselView: View {
             // Half way round a ring is where a pet would meet itself, so each
             // one has faded out by the time it gets there.
             let reach = model.carousel.isRing ? min(3.4, Double(model.pets.count) / 2) : 3.4
+            // Whoever comes in next is there before he can be seen, and not just
+            // when the front pet changes, which is work enough for one picture.
+            let edge = reach + (position == position.rounded() ? 0 : 0.3)
             ZStack {
                 hero(at: mid, offset: position - Double(centre))
                 ForEach(slots(around: centre), id: \.self) { slot in
                     let d = Double(slot) - position
                     let index = model.carousel.index(for: slot)
-                    if model.pets.indices.contains(index), abs(d) < reach {
+                    if model.pets.indices.contains(index), abs(d) < edge {
                         figure(model.pets[index], index: index, isFront: slot == centre)
                             .scaleEffect(Self.size(d) / NotchTheme.heroSize)
                             .opacity(model.flight?.pet == model.pets[index].id ? 0
-                                     : Self.opacity(d) * min(1, (reach - abs(d)) * 2))
+                                     : Self.opacity(d) * min(1, max(0, (reach - abs(d)) * 2)))
                             .position(x: mid.x + Self.travel(d), y: mid.y)
                             .zIndex(10 - abs(d))
                     }
@@ -363,7 +374,7 @@ struct CarouselView: View {
     }
 
     private func slots(around centre: Int) -> [Int] {
-        let all = (centre - 3)...(centre + 3)
+        let all = (centre - 4)...(centre + 4)
         return model.carousel.isRing ? Array(all) : all.filter { model.pets.indices.contains($0) }
     }
 
@@ -412,30 +423,91 @@ struct CarouselView: View {
     }
 }
 
+extension View {
+    /// For whatever belongs to the pet in front: its name, its card, its chat.
+    /// It travels with the row and has faded out by the time the next pet is
+    /// nearer, so the words of two pets are never on top of each other.
+    func followsRow(of model: NotchModel, as pet: NotchModel.Pet) -> some View { modifier(FollowsRow(model: model, pet: pet.id)) }
+}
+
+private struct FollowsRow: ViewModifier {
+    let model: NotchModel, pet: String
+    private struct Place: Equatable { let position: Double, pet: String, isFront: Bool }
+
+    /// The next pet's words take the place of the last one's while neither can be
+    /// seen. Building the whole card again for that would hold up the row at the
+    /// very moment it is fastest.
+    func body(content: Content) -> some View {
+        let position = model.carousel.position, away = position.rounded() - position, isFront = model.front?.id == pet
+        content
+            .offset(x: CarouselView.travel(away))
+            .opacity(isFront ? max(0, 1 - abs(away) * 2.2) : 0)
+            .transaction(value: Place(position: position, pet: pet, isFront: isFront)) { $0.animation = nil }
+    }
+}
+
 /// The first thing anyone reads here. Two ways back are all there is to learn.
 struct GreetingCard: View {
     let model: NotchModel
     let greeting: NotchModel.Greeting
+    @State private var isPleased = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 24) {
             VStack(alignment: .leading, spacing: 7) {
                 Text(greeting.title).font(.system(size: 21, weight: .semibold)).tracking(-0.3).foregroundStyle(NotchTheme.ink)
                 Text(greeting.text).font(.system(size: 13)).foregroundStyle(NotchTheme.inkSoft)
-                Text(model.geometry.triggerZone == nil ? "Press \(HotKey.label) from anywhere to see them again."
-                     : "Rest the pointer on the notch for a second, or press \(HotKey.label), to see them again.")
-                    .font(.system(size: 13)).foregroundStyle(NotchTheme.muted)
+                if greeting.kind == .newPets {
+                    HStack(spacing: 8) {
+                        Button("Add all five", action: add).buttonStyle(PillButtonStyle(kind: .primary))
+                        Button("No thanks") { model.endGreeting() }.buttonStyle(PillButtonStyle())
+                    }
+                    .padding(.top, 7)
+                } else {
+                    Text(model.geometry.triggerZone == nil ? "Press \(HotKey.label) from anywhere to see them again."
+                         : "Rest the pointer on the notch for a second, or press \(HotKey.label), to see them again.")
+                        .font(.system(size: 13)).foregroundStyle(NotchTheme.muted)
+                }
             }
             .lineLimit(1).minimumScaleFactor(0.8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            if greeting.hasAgents {
-                Button("Got it") { model.endGreeting() }.buttonStyle(PillButtonStyle(kind: .primary))
-            } else {
-                Button("See agents") { model.actions.agentSettings() }.buttonStyle(PillButtonStyle(kind: .primary))
+            switch greeting.kind {
+            case .hello: Button("Got it") { model.endGreeting() }.buttonStyle(PillButtonStyle(kind: .primary))
+            case .noAgent: Button("See agents") { model.actions.agentSettings() }.buttonStyle(PillButtonStyle(kind: .primary))
+            case .newPets: Newcomers(arePleased: isPleased)
             }
         }
         .padding(.horizontal, 24)
         .frame(maxHeight: .infinity)
+    }
+
+    /// They jump for joy first, and then they go up to the others.
+    private func add() {
+        guard !isPleased else { return }
+        isPleased = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + (reduceMotion ? 0 : 0.7)) { model.actions.addStarters() }
+    }
+}
+
+/// Our five, side by side. They wave one after the other, and rest in between.
+private struct Newcomers: View {
+    let arePleased: Bool
+    @State private var turn = -1
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(Welcome.starters.enumerated()), id: \.element) { place, slug in
+                SpriteView(slug: slug, state: arePleased ? .jumping : place == turn ? .waving : .idle).frame(width: 62, height: 62)
+            }
+        }
+        .accessibilityHidden(true)
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(0.9))
+                turn = (turn + 1) % (Welcome.starters.count + 3)
+            }
+        }
     }
 }
 
@@ -454,7 +526,7 @@ struct PetDetail: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 0) {
                     Text(pet.word).contentTransition(.opacity)
-                    if pet.status == .working { Text("…").foregroundStyle(NotchTheme.muted) }
+                    if pet.status == .working { Text("…").foregroundStyle(NotchTheme.muted).accessibilityHidden(true) }
                 }
                 .font(.system(size: 26, weight: .semibold)).tracking(-0.5)
                 .foregroundStyle(NotchTheme.ink).lineLimit(1).minimumScaleFactor(0.7)
@@ -486,6 +558,7 @@ struct PetDetail: View {
 /// The last three things a pet did. Older ones fade, so the eye lands on now.
 struct StepTrail: View {
     let steps: [NotchModel.Step]
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -496,157 +569,12 @@ struct StepTrail: View {
                     Spacer(minLength: 0)
                 }
                 .foregroundStyle(NotchTheme.inkSoft)
-                .opacity([0.38, 0.62, 1][max(0, 3 - steps.count + i)])
+                .opacity((contrast == .increased ? [0.75, 0.88, 1] : [0.38, 0.62, 1])[max(0, 3 - steps.count + i)])
             }
         }
         .padding(.leading, 16)
         .overlay(alignment: .leading) { Rectangle().fill(NotchTheme.hairline).frame(width: 1) }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Recent steps: " + steps.map(\.text).joined(separator: ", "))
-    }
-}
-
-// MARK: - Asking
-
-/// An agent waiting for the user. The full command is always readable, and
-/// nothing is ever allowed by itself.
-struct AskCard: View {
-    let model: NotchModel
-    let pet: NotchModel.Pet
-    let ask: NotchModel.Ask
-    @State private var answers: [String: Set<String>] = [:]
-    @State private var step = 0
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: PetStatus.needsYou.symbol).font(.system(size: 13)).foregroundStyle(PetStatus.needsYou.color)
-                Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(NotchTheme.ink).lineLimit(2)
-                Spacer()
-            }
-            switch ask.request.kind {
-            case .tool:             tool
-            case .plan(let plan):   planBody(plan)
-            case .questions(let q): question(q)
-            }
-        }
-        .padding(18)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .overlay(RoundedRectangle(cornerRadius: NotchTheme.cardRadius, style: .continuous)
-            .strokeBorder(PetStatus.needsYou.color.opacity(0.35), lineWidth: 1))
-    }
-
-    private var title: String {
-        switch ask.request.kind {
-        case .plan: return "\(pet.name) has a plan"
-        case .questions(let q): return q[min(step, q.count - 1)].text
-        case .tool:
-            switch StatusWords.work(forTool: ask.request.tool) {
-            case .running: return "\(pet.name) wants to run a command"
-            case .editing: return "\(pet.name) wants to change a file"
-            case .web:     return "\(pet.name) wants to go online"
-            default:       return "\(pet.name) wants to use \(ask.request.tool)"
-            }
-        }
-    }
-
-    private var tool: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ScrollView {
-                Text(ask.request.detail.isEmpty ? ask.request.tool : ask.request.detail)
-                    .font(.system(size: 12.5, design: .monospaced)).foregroundStyle(NotchTheme.inkSoft)
-                    .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(10)
-            }
-            .frame(height: 50)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(NotchTheme.ground))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(NotchTheme.hairline, lineWidth: 1))
-            HStack(spacing: 8) {
-                Spacer()
-                Button("Deny") { model.actions.decide(ask, .deny) }.buttonStyle(PillButtonStyle())
-                if !ask.request.suggestions.isEmpty {
-                    Button("Allow in this chat") { model.actions.decide(ask, .allowForChat) }.buttonStyle(PillButtonStyle())
-                }
-                Button("Allow once") { model.actions.decide(ask, .allow) }.buttonStyle(PillButtonStyle(kind: .primary))
-            }
-        }
-    }
-
-    private func planBody(_ plan: String) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ScrollView {
-                Text(MarkdownText.inline(plan)).font(.system(size: 13)).foregroundStyle(NotchTheme.inkSoft)
-                    .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-            }
-            HStack(spacing: 8) {
-                Spacer()
-                Button("Keep planning") { model.actions.decide(ask, .deny) }.buttonStyle(PillButtonStyle())
-                Button("Go ahead") { model.actions.decide(ask, .allow) }.buttonStyle(PillButtonStyle(kind: .primary))
-            }
-        }
-    }
-
-    private func question(_ all: [PermissionRequest.Question]) -> some View {
-        let q = all[min(step, all.count - 1)]
-        let chosen = answers[q.text] ?? []
-        return VStack(alignment: .leading, spacing: 6) {
-            ScrollView {
-                VStack(spacing: 6) {
-                    ForEach(q.options, id: \.label) { option in
-                        Button { pick(option.label, in: q, of: all) } label: {
-                            HStack(spacing: 10) {
-                                Text(option.label).font(.system(size: 13, weight: .semibold)).foregroundStyle(NotchTheme.ink)
-                                Text(option.detail).font(.system(size: 12)).foregroundStyle(NotchTheme.muted).lineLimit(1)
-                                Spacer(minLength: 0)
-                                if chosen.contains(option.label) {
-                                    Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(NotchTheme.ink)
-                                }
-                            }
-                            .padding(.horizontal, 12).frame(height: 32)
-                        }
-                        .buttonStyle(OptionStyle(isChosen: chosen.contains(option.label)))
-                    }
-                }
-            }
-            HStack(spacing: 8) {
-                if all.count > 1 {
-                    Text("\(min(step, all.count - 1) + 1) of \(all.count)").font(.system(size: 12)).foregroundStyle(NotchTheme.muted)
-                }
-                Spacer()
-                Button("Skip") { model.actions.decide(ask, .deny) }.buttonStyle(PillButtonStyle())
-                if q.allowsSeveral {
-                    Button("Next") { next(all) }.buttonStyle(PillButtonStyle(kind: .primary)).disabled(chosen.isEmpty)
-                }
-            }
-        }
-    }
-
-    private func pick(_ label: String, in q: PermissionRequest.Question, of all: [PermissionRequest.Question]) {
-        if q.allowsSeveral {
-            answers[q.text, default: []].formSymmetricDifference([label])
-        } else {
-            answers[q.text] = [label]
-            next(all)
-        }
-    }
-
-    private func next(_ all: [PermissionRequest.Question]) {
-        guard step + 1 >= all.count else { step += 1; return }
-        model.actions.decide(ask, .answer(answers.mapValues { $0.sorted().joined(separator: ", ") }))
-    }
-}
-
-private struct OptionStyle: ButtonStyle {
-    let isChosen: Bool
-    @State private var isHovering = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isChosen || isHovering ? NotchTheme.pill : NotchTheme.cardRaised))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(isChosen ? NotchTheme.muted : NotchTheme.hairline, lineWidth: 1))
-            .contentShape(Rectangle())
-            .opacity(configuration.isPressed ? 0.8 : 1)
-            .onHover { isHovering = $0 }
     }
 }

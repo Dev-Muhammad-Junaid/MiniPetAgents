@@ -2,7 +2,7 @@ import Foundation
 import AppKit
 
 /// One installed pet on disk. Lazily loads its `PetPack` on demand so the
-/// gallery can list hundreds without parsing every spritesheet up front.
+/// list can hold hundreds without parsing every spritesheet up front.
 final class InstalledPet {
     let slug: String
     let folderURL: URL
@@ -100,6 +100,20 @@ final class PetLibrary {
         return home.appendingPathComponent(".codex/pets", isDirectory: true)
     }
 
+    /// Copies a pet in beside the others. One that is already there under the same
+    /// name is left alone: it may be someone's own. The copy gets a hidden name
+    /// until it is complete, because this folder is watched and half a pet would
+    /// be found otherwise.
+    static func add(_ folder: URL, as slug: String, to root: URL = rootURL) throws {
+        let files = FileManager.default, home = root.appendingPathComponent(slug, isDirectory: true)
+        guard !files.fileExists(atPath: home.path) else { return }
+        try files.createDirectory(at: root, withIntermediateDirectories: true)
+        let fresh = root.appendingPathComponent(".adding-" + slug, isDirectory: true)
+        try? files.removeItem(at: fresh)
+        try files.copyItem(at: folder, to: fresh)
+        try files.moveItem(at: fresh, to: home)
+    }
+
     /// Delete the pet's folder and clean up its UserDefaults. The caller is
     /// responsible for first telling the controller to despawn the pet.
     /// Returns `true` if the folder was removed.
@@ -107,8 +121,6 @@ final class PetLibrary {
     static func uninstall(slug: String) -> Bool {
         let url = rootURL.appendingPathComponent(slug, isDirectory: true)
         let removed = (try? FileManager.default.removeItem(at: url)) != nil
-        // Drop any per-pet preferences too; rescan() also prunes orphans
-        // but that runs after the folder is gone.
         for suffix in perPetKeySuffixes {
             UserDefaults.standard.removeObject(forKey: "pet.\(slug).\(suffix)")
         }
@@ -121,6 +133,7 @@ final class PetLibrary {
     }
 
     func rescan() {
+        defer { LivePet.forget() }
         let root = Self.rootURL
         let fm = FileManager.default
         guard let entries = try? fm.contentsOfDirectory(at: root,
@@ -145,7 +158,6 @@ final class PetLibrary {
         }
         found.sort { $0.slug.localizedCaseInsensitiveCompare($1.slug) == .orderedAscending }
         pets = found
-        pruneOrphanedPreferences(validSlugs: Set(found.map { $0.slug }))
         NotificationCenter.default.post(name: Self.didChange, object: self)
     }
 
@@ -393,34 +405,20 @@ final class PetLibrary {
         NotificationCenter.default.post(name: layoutPreferencesDidChange, object: nil)
     }
 
-    // MARK: - Orphan-prune for uninstalled pets
+    // MARK: - What goes with a pet
 
-    /// All per-pet UserDefaults key suffixes we own. Used to clean up when a slug disappears.
+    /// Every setting a pet can have, also those of older versions. They are
+    /// dropped when you remove the pet, and only then. A folder that is missing
+    /// says nothing: the pet may be in the middle of an update, or the app may be
+    /// looking at another folder.
     private static let perPetKeySuffixes: [String] = [
         "access",
         "placement", "provider", "spawned",
         "displayHeight", "pinnedScreenOrigin",
         "movementMode", "walkSpeed",
         "popoverSize", "workingDir", "model",
-        // Legacy keys still pruned so old installs clean up:
         "idleWander", "pauseWhileTalking", "roamRegion", "edge"
     ]
-
-    private func pruneOrphanedPreferences(validSlugs: Set<String>) {
-        let defaults = UserDefaults.standard
-        let allKeys = defaults.dictionaryRepresentation().keys
-        for key in allKeys where key.hasPrefix("pet.") {
-            // Format: pet.<slug>.<suffix>
-            let parts = key.dropFirst(4).split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
-            guard parts.count == 2 else { continue }
-            let slug = String(parts[0])
-            let suffix = String(parts[1])
-            guard Self.perPetKeySuffixes.contains(suffix) else { continue }
-            if !validSlugs.contains(slug) {
-                defaults.removeObject(forKey: key)
-            }
-        }
-    }
 }
 
 // MARK: - Animation & movement value types

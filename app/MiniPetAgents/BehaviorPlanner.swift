@@ -124,6 +124,7 @@ final class BehaviorPlanner {
                 lastDecisionTime = now
                 return
             } else {
+                pet.setSpriteState(.running, source: .planner)
                 pet.pauseEndTime = now + 0.05
                 runUntil = now + Double.random(in: 1.5...2.5)
                 lastDecisionTime = now

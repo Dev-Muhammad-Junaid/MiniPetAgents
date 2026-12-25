@@ -21,7 +21,7 @@ enum PetState: String, CaseIterable {
     /// at the call site.
     static func resolve(_ raw: String) -> PetState? {
         let key = raw.lowercased()
-        if let direct = PetState(rawValue: key) { return direct }
+        if let direct = allCases.first(where: { $0.rawValue.lowercased() == key }) { return direct }
         switch key {
         case "walk", "walking":             return .runRight
         case "run":                         return .running
@@ -47,7 +47,7 @@ struct PetPack {
     let folderURL: URL
     let metadata: PetMetadata
     let frames: [PetState: [NSImage]]
-    /// First frame from idle (or any state) — useful for gallery previews.
+    /// First frame from idle (or any state) — useful for previews.
     let previewFrame: NSImage?
 
     /// Load a pack from a folder. Returns nil if `pet.json` or the
@@ -88,27 +88,33 @@ struct PetPack {
                        metadata: metadata, frames: frames, previewFrame: preview)
     }
 
-    /// Some rows of a sheet, each frame copied into a bitmap of its own. A
+    /// Some movements of a pet, each frame copied into a bitmap of its own. A
     /// cropped image keeps the whole decoded sheet alive behind it, 11 MB per
     /// pet, and the notch only ever needs a row or two.
     static func rows(_ states: [PetState], from folderURL: URL) -> [PetState: (frames: [CGImage], fps: Double)] {
-        guard let data = try? Data(contentsOf: folderURL.appendingPathComponent("pet.json")),
-              let info = try? PetMetadata.decode(from: data, slug: folderURL.lastPathComponent),
-              let url = sheetURL(in: folderURL), let sheet = loadImage(at: url),
-              info.gridCols > 0, info.gridRows > 0 else { return [:] }
-        let w = sheet.width / info.gridCols, h = sheet.height / info.gridRows
-        guard w > 0, h > 0 else { return [:] }
+        metadata(in: folderURL).map { cut(states, of: $0, in: folderURL) } ?? [:]
+    }
+
+    private static func metadata(in folder: URL) -> PetMetadata? {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent("pet.json")) else { return nil }
+        return try? PetMetadata.decode(from: data, slug: folder.lastPathComponent)
+    }
+
+    private static func cut(_ states: [PetState], of info: PetMetadata, in folder: URL) -> [PetState: (frames: [CGImage], fps: Double)] {
         var out: [PetState: (frames: [CGImage], fps: Double)] = [:]
+        lazy var sheet = sheetURL(in: folder).flatMap(loadImage(at:))
         for state in states {
             guard let anim = info.animations[state] else { continue }
+            guard let picture = sheet else { continue }
+            let cols = info.gridCols, rows = info.rows(of: picture)
+            guard cols > 0, rows > 0 else { continue }
+            let w = picture.width / cols, h = picture.height / rows
+            guard w > 0, h > 0 else { continue }
             let frames = anim.frames.compactMap { i -> CGImage? in
-                let row = i / info.gridCols, col = i % info.gridCols
-                guard row < info.gridRows,
-                      let cell = sheet.cropping(to: CGRect(x: col * w, y: row * h, width: w, height: h)),
-                      let canvas = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-                                             space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                             bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
-                                                | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+                let row = i / cols, col = i % cols
+                guard row < rows,
+                      let cell = picture.cropping(to: CGRect(x: col * w, y: row * h, width: w, height: h)),
+                      let canvas = canvas(w, h) else { return nil }
                 canvas.draw(cell, in: CGRect(x: 0, y: 0, width: w, height: h))
                 return canvas.makeImage()
             }
@@ -118,48 +124,28 @@ struct PetPack {
     }
 
     /// The spec recommends webp; png is accepted too.
-    private static func sheetURL(in folder: URL) -> URL? {
+    static func sheetURL(in folder: URL) -> URL? {
         ["spritesheet.webp", "spritesheet.png", "sprite.webp", "sprite.png"]
             .map { folder.appendingPathComponent($0) }
             .first { FileManager.default.fileExists(atPath: $0.path) }
     }
 
-    /// macOS Sonoma has built-in WebP via ImageIO, but WebP decode is
-    /// noticeably slower than PNG. We cache the decoded sheet as
-    /// `spritesheet.cached.png` next to the source and reuse it on
-    /// subsequent launches when the source hasn't changed.
-    private static func loadImage(at url: URL) -> CGImage? {
-        let isWebP = url.pathExtension.lowercased() == "webp"
-        let cacheURL = url.deletingPathExtension().appendingPathExtension("cached.png")
-        let fm = FileManager.default
+    static func loadImage(at url: URL) -> CGImage? { decodeImageIO(at: url) ?? decodeViaNSImage(at: url) }
 
-        // Try cache first.
-        if isWebP, fm.fileExists(atPath: cacheURL.path) {
-            let srcDate = (try? fm.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
-            let cacheDate = (try? fm.attributesOfItem(atPath: cacheURL.path))?[.modificationDate] as? Date
-            if let s = srcDate, let c = cacheDate, c >= s,
-               let cached = decodeImageIO(at: cacheURL) {
-                return cached
-            }
-        }
-
-        guard let img = decodeImageIO(at: url) ?? decodeViaNSImage(at: url) else { return nil }
-
-        // Persist a PNG cache for next launch (fire-and-forget; the user
-        // already has the decoded image in hand for this run).
-        if isWebP {
-            DispatchQueue.global(qos: .utility).async { writePNG(img, to: cacheURL) }
-        }
-        return img
+    /// Decodes a picture once, into memory of our own. ImageIO's option to keep
+    /// the result does not hold for a WebP: each frame cut from it decoded the
+    /// whole picture again, which took half a second for one movement.
+    private static func decodeImageIO(at url: URL) -> CGImage? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let img = CGImageSourceCreateImageAtIndex(src, 0, nil),
+              let canvas = canvas(img.width, img.height) else { return nil }
+        canvas.draw(img, in: CGRect(x: 0, y: 0, width: img.width, height: img.height))
+        return canvas.makeImage()
     }
 
-    private static func decodeImageIO(at url: URL) -> CGImage? {
-        // Decode now and keep the result. Otherwise every frame cropped from the
-        // sheet decodes the whole sheet again.
-        let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let img = CGImageSourceCreateImageAtIndex(src, 0, options) else { return nil }
-        return img
+    private static func canvas(_ width: Int, _ height: Int) -> CGContext? {
+        CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
     }
 
     private static func decodeViaNSImage(at url: URL) -> CGImage? {
@@ -169,17 +155,11 @@ struct PetPack {
         return rep.cgImage
     }
 
-    private static func writePNG(_ image: CGImage, to url: URL) {
-        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else { return }
-        CGImageDestinationAddImage(dest, image, nil)
-        _ = CGImageDestinationFinalize(dest)
-    }
-
     /// Crop the spritesheet into per-state frame arrays based on metadata.
     private static func slice(sheet: CGImage, metadata: PetMetadata) -> [PetState: [NSImage]] {
         var result: [PetState: [NSImage]] = [:]
         let cols = metadata.gridCols
-        let rows = metadata.gridRows
+        let rows = metadata.rows(of: sheet)
         guard cols > 0, rows > 0 else { return result }
 
         let frameW = sheet.width / cols
@@ -211,9 +191,21 @@ struct PetPack {
 struct PetMetadata {
     let displayName: String
     let credit: String?
+    /// A line about the pet, for the screen where pets are added.
+    var about: String? = nil
     let gridCols: Int          // recommended 8
     let gridRows: Int          // recommended 9
+    /// Whether the file says how many rows there are, or we assumed the usual nine.
+    var saysRows = true
     let animations: [PetState: PetAnimation]
+
+    /// Some of petdex's taller sheets, eleven rows, come with a file that doesn't
+    /// say so. The picture does: every cell is 192 by 208.
+    func rows(of sheet: CGImage) -> Int {
+        guard !saysRows, gridCols > 0 else { return gridRows }
+        let looks = Double(sheet.height) / (Double(sheet.width) / Double(gridCols) * 208 / 192)
+        return abs(looks - 11) < 0.05 ? 11 : gridRows
+    }
 
     static func decode(from data: Data, slug: String) throws -> PetMetadata {
         let json = try JSONSerialization.jsonObject(with: data, options: [])
@@ -281,8 +273,9 @@ struct PetMetadata {
             }
         }
 
-        return PetMetadata(displayName: displayName, credit: credit,
-                           gridCols: cols, gridRows: rows, animations: animations)
+        let saysRows = root["spriteVersionNumber"] != nil || root["rows"] != nil || (root["grid"] as? [String: Any])?["rows"] != nil
+        return PetMetadata(displayName: displayName, credit: credit, about: root["description"] as? String,
+                           gridCols: cols, gridRows: rows, saysRows: saysRows, animations: animations)
     }
 }
 
@@ -291,6 +284,8 @@ struct PetAnimation {
     let frames: [Int]
     /// Frames per second.
     let fps: Double
+    /// More than any real pet has. A damaged file must not ask for a billion.
+    private static let mostFrames = 600
 
     static func decode(value: Any, defaultRow: Int, cols: Int) -> PetAnimation? {
         // Shape A: { row: 0, frames: 8, fps: 8 }
@@ -299,11 +294,11 @@ struct PetAnimation {
             if let frameList = obj["frameIndices"] as? [Int] {
                 return PetAnimation(frames: frameList, fps: fps)
             }
-            if let row = obj["row"] as? Int, let count = obj["frames"] as? Int {
+            if let row = obj["row"] as? Int, let count = obj["frames"] as? Int, (0...mostFrames).contains(row), (1...mostFrames).contains(count) {
                 let frames = (0..<count).map { row * cols + $0 }
                 return PetAnimation(frames: frames, fps: fps)
             }
-            if let from = obj["from"] as? Int, let to = obj["to"] as? Int {
+            if let from = obj["from"] as? Int, let to = obj["to"] as? Int, (0...10_000).contains(from), (from...from + mostFrames).contains(to) {
                 return PetAnimation(frames: Array(from...to), fps: fps)
             }
         }
@@ -367,6 +362,7 @@ final class SpriteAnimator {
         frameIndex = 0
         lastFrameTime = CACurrentMediaTime()
 
+        // A few resting frames look nervous at full speed.
         if Self.slowLoopStates.contains(state) {
             currentFps = min(currentFps, Self.slowLoopFps)
         }

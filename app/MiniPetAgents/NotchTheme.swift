@@ -17,16 +17,17 @@ enum NotchTheme {
     static let cardRaised = Color(hex: 0x1C1C1F)
     static let track = Color(hex: 0x121215)
     static let pill = Color(hex: 0x26262B)
-    static let hairline = Color(hex: 0x2A2A2E)
+    /// #2A2A2E. This, `inkSoft` and `muted` are in the asset catalogue, where each
+    /// has a lighter value for anyone who has turned on Increase Contrast.
+    static let hairline = Color("NotchHairline")
 
     // MARK: Ink
 
     static let ink = Color.white
-    static let inkSoft = Color(hex: 0xC9C9CF)
-    /// 5.3:1 on the card and 6.1:1 on the ground, so it passes at body size.
-    static let muted = Color(hex: 0x8A8A8E)
-    /// Used instead of `muted` when the user turns on Increase Contrast.
-    static let mutedHighContrast = Color(hex: 0xC4C4CA)
+    /// #C9C9CF
+    static let inkSoft = Color("NotchInkSoft")
+    /// #8A8A8E: 5.3:1 on the card and 6.1:1 on the ground, so it passes at body size.
+    static let muted = Color("NotchMuted")
 
     // MARK: Sizes
 

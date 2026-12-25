@@ -114,12 +114,12 @@ enum NotchDemoData {
         model.rows = rows(for: pets)
         model.totals = ActivityStore.Totals(turns: 6, failures: 1, tokens: 36_500, costUSD: 0.43)
         model.plan = PlanUsage(fiveHour: .init(used: 0.38, resetsAt: nil), week: .init(used: 0.21, resetsAt: nil))
-        model.lines = lines(for: model.front)
+        model.talk = .init(pet: model.front?.id, lines: lines(for: model.front))
         model.asks = hasAnswered ? [] : pets.filter { $0.status == .needsYou }.map {
             NotchModel.Ask(pet: $0.id, request: PermissionRequest(
                 id: "demo-" + $0.id, provider: $0.provider, tool: "Bash",
                 input: ["command": "git push origin main", "description": "Push the finished branch"],
-                suggestions: [["type": "addRules"]]))
+                suggestions: [["type": "addRules", "rules": [["toolName": "Bash", "ruleContent": "git push:*"]]]]))
         }
     }
 
@@ -148,7 +148,7 @@ enum NotchDemoData {
         return out
     }
 
-    private static func lines(for pet: NotchModel.Pet?) -> [NotchModel.Line] {
+    static func lines(for pet: NotchModel.Pet?) -> [NotchModel.Line] {
         guard let pet else { return [] }
         var out: [NotchModel.Line] = []
         func say(_ kind: NotchModel.Line.Kind, _ text: String) { out.append(.init(id: out.count, kind: kind, text: text)) }

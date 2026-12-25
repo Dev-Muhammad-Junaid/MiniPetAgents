@@ -15,7 +15,7 @@ No development team is committed, so it builds signed-to-run-locally. Don't
 commit your team ID back — if Xcode adds `DEVELOPMENT_TEAM` to
 `project.pbxproj`, drop that line before pushing.
 
-You'll want at least one pet installed (**Pet Gallery…** in the menubar) and at
+You'll want at least one pet installed (**Add a Pet…** in the menu bar) and at
 least one AI CLI on your `PATH` to exercise anything meaningful.
 
 ## Verifying a change
@@ -67,8 +67,13 @@ cycle, still compiles perfectly. Watch the actual pet for a minute.
 
 ## Things worth knowing
 
-**Sprite frames are authoritative.** The app only plays frames the pack's
-artist drew. No synthetic rotation, squash, or vertical bounce — direction of
+**Our own pets are drawn, not played.** `Pets.msl` says how they look and
+`Puppet.swift` how they move. Both list the same settings in the same order, and
+`--self-test-features` checks that they agree, that no pet is ever cut off and
+that no change of act jumps. Look at a movement with `scripts/make-pets.sh film`.
+
+**For every other pet, sprite frames are authoritative.** The app only plays
+frames the pack's artist drew. No synthetic rotation, squash, or vertical bounce — direction of
 travel swaps between the `run-right` and `run-left` rows rather than mirroring
 a transform. If a behaviour seems to need a new visual, it probably needs a
 different existing sprite row instead.

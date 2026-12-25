@@ -47,9 +47,13 @@ final class PetConversation {
     static func endAll() { Array(all.keys).forEach(end) }
 
     let slug: String
-    private(set) var session: (any AgentSession)?
+    private(set) var session: AgentSession?
     private(set) var sessionId: String?
     private(set) var commands: [String] = []
+    /// The chat as it was last saved or read.
+    private var saved: SavedChat?
+    private var leaving: DispatchWorkItem?
+    static var patience: TimeInterval = 600
 
     private(set) var status: PetStatus = .idle
     private(set) var turnStartedAt: Date?
@@ -72,7 +76,7 @@ final class PetConversation {
     private init(slug: String) { self.slug = slug }
 
     /// With a stand-in for the agent, so that the tests need no real one.
-    init(slug: String, session: any AgentSession) {
+    init(slug: String, session: AgentSession) {
         self.slug = slug
         self.session = session
         wire(session)
@@ -85,18 +89,20 @@ final class PetConversation {
     private var isTaken: Bool { isBusy || status == .working || status == .needsYou }
     var workingDirectory: URL? { PetLibrary.preferredWorkingDirectory(for: slug) }
 
-    /// The transcript, read from disk if no session has started yet.
-    var messages: [AgentMessage] {
-        if let session { return session.history }
-        guard let id = sessionId else {
-            return HistoryStore.loadLatest(key: historyKey)?.messages ?? []
-        }
-        return HistoryStore.load(key: historyKey, sessionId: id)
+    var messages: [AgentMessage] { session?.history ?? chat.messages }
+
+    /// The one that was open, or else the latest.
+    private var chat: SavedChat {
+        if let saved { return saved }
+        if sessionId == nil { sessionId = HistoryStore.listSessions(key: historyKey).first?.id }
+        let found = sessionId.map { HistoryStore.load(key: historyKey, sessionId: $0) } ?? SavedChat()
+        saved = found
+        return found
     }
 
-    var historyKey: String {
-        "\(slug.isEmpty ? "unknown" : slug)-\(provider.rawValue)"
-    }
+    var historyKey: String { key(for: provider) }
+
+    private func key(for provider: AgentProvider) -> String { "\(slug.isEmpty ? "unknown" : slug)-\(provider.rawValue)" }
 
     // MARK: Observing
 
@@ -142,8 +148,8 @@ final class PetConversation {
     /// Finding the CLI means asking the login shell for its PATH, which takes
     /// a moment the first time. A message sent meanwhile used to be dropped
     /// without a word.
-    private func whenReady(_ session: any AgentSession, tries: Int = 100,
-                           _ action: @escaping (any AgentSession) -> Void) {
+    private func whenReady(_ session: AgentSession, tries: Int = 100,
+                           _ action: @escaping (AgentSession) -> Void) {
         if session.isRunning { return action(session) }
         guard self.session === session, status == .working else { return }
         guard tries > 0 else {
@@ -187,17 +193,33 @@ final class PetConversation {
 
     func ensureSession() {
         guard session == nil else { return }
-        if sessionId == nil {
-            sessionId = HistoryStore.loadLatest(key: historyKey)?.id ?? HistoryStore.newSessionId()
-        }
-        let new = provider.createSession()
-        new.history = sessionId.map { HistoryStore.load(key: historyKey, sessionId: $0) } ?? []
+        let new = provider.createSession(), chat = chat
+        if sessionId == nil { sessionId = HistoryStore.newSessionId() }
+        new.history = chat.messages
         new.workingDirectory = workingDirectory
+        // In another folder it starts afresh, and is told what was said.
+        if chat.folder == new.folder.path { (new.resumeId, new.spent) = (chat.agentId, chat.spent) }
         new.model = PetLibrary.preferredModel(for: slug)
         new.access = PetLibrary.access(for: slug)
         session = new
         wire(new)
         new.start()
+        leaveLater()
+    }
+
+    /// Between messages some agents still take hundreds of megabytes. After a
+    /// while they may leave, since they come back knowing what was said.
+    private func leaveLater() {
+        leaving?.cancel()
+        let leave = DispatchWorkItem { [weak self] in
+            guard let self, let session = self.session, !self.isTaken else { return }
+            guard session.mayLeave else { return session.process == nil ? () : self.leaveLater() }
+            self.save()
+            session.terminate()
+            self.session = nil
+        }
+        leaving = leave
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.patience, execute: leave)
     }
 
     func startNew() {
@@ -215,8 +237,8 @@ final class PetConversation {
         emit(.replaced)
     }
 
-    /// The provider, model or folder changed. The CLI fixes all three when it
-    /// starts, so the next message starts a new process.
+    /// The model, the folder or what it may do changed. An agent only takes that
+    /// in when it starts, so the next message starts it again, in the same chat.
     func restart() {
         endProcess()
         clearTurn()
@@ -233,26 +255,34 @@ final class PetConversation {
     }
 
     func deleteCurrent() {
-        if let id = sessionId { HistoryStore.delete(key: historyKey, sessionId: id) }
+        let old = sessionId
         startNew()
+        if let old { HistoryStore.delete(key: historyKey, sessionId: old) }
     }
 
     func clearHistory() {
+        startNew()
         for s in HistoryStore.listSessions(key: historyKey) {
             HistoryStore.delete(key: historyKey, sessionId: s.id)
         }
-        startNew()
     }
 
     func save() {
         guard let session, let id = sessionId, !session.history.isEmpty else { return }
-        HistoryStore.save(key: historyKey, sessionId: id, messages: session.history)
+        let chat = SavedChat(messages: session.history, agentId: session.resumeId, folder: session.folder.path, spent: session.spent)
+        saved = chat
+        // By now the pet may have been given another agent.
+        HistoryStore.save(key: key(for: session.provider), sessionId: id, chat)
     }
 
     private func endProcess() {
-        if status == .working || status == .needsYou { settle(.stopped) }
+        if status == .working || status == .needsYou {
+            settle(.stopped)
+            save()
+        }
+        leaving?.cancel()
         session?.terminate()
-        session = nil
+        (session, saved) = (nil, nil)
     }
 
     private func clearTurn() {
@@ -269,7 +299,7 @@ final class PetConversation {
 
     // MARK: Events from the CLI
 
-    private func wire(_ s: any AgentSession) {
+    private func wire(_ s: AgentSession) {
         // Every callback checks that it came from the current session. A
         // process that was replaced can still deliver a last line. Both sides
         // are held weakly: the session keeps these closures, so holding it
@@ -299,7 +329,7 @@ final class PetConversation {
         }
         s.onUsage = { usage in
             on { me in
-                me.usage = usage
+                me.usage = usage + me.usage
                 // Some CLIs report usage just after they report the end.
                 if let turn = me.activityTurn ?? me.lastTurn {
                     ActivityStore.shared.noteUsage(usage, for: turn)
@@ -311,7 +341,7 @@ final class PetConversation {
             on { $0.commands = names; $0.emit(.commands(names)) }
         }
         s.onError = { text in
-            on { $0.settle(.failed, message: text); $0.emit(.failed(text)) }
+            on { $0.settle(.failed, message: text); $0.save(); $0.emit(.failed(text)) }
         }
         s.onTurnComplete = {
             on { me in
@@ -338,6 +368,7 @@ final class PetConversation {
                 if me.status == .working || me.status == .needsYou {
                     me.settle(.failed, message: "\(me.provider.displayName) stopped unexpectedly.")
                 }
+                me.save()
                 me.session = nil
                 me.emit(.exited(me.provider.displayName))
             }
@@ -352,6 +383,7 @@ final class PetConversation {
         turnEndedAt = Date()
         streaming = ""
         failure = message
+        leaveLater()
         guard let turn = activityTurn else { return }
         lastTurn = turn
         activityTurn = nil

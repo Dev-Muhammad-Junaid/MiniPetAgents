@@ -25,7 +25,7 @@ enum PlacementMode: String, CaseIterable {
         }
     }
 
-    /// SF Symbol representing the placement mode in the gallery.
+    /// SF Symbol representing the placement mode.
     var symbolName: String {
         switch self {
         case .dock:       return "square.bottomhalf.filled"
@@ -73,6 +73,37 @@ enum PlacementStrategies {
     }
 }
 
+// MARK: - Walking
+
+/// A walk from one place to another. What counts is the ground covered, not the
+/// time passed, so a pet can hurry, be held up or carry on without ever jumping.
+struct Walk {
+    let from: CGPoint, to: CGPoint
+    private let length: CGFloat
+    private var gone: CGFloat = 0, pace: CGFloat = 0
+
+    init(from: CGPoint, to: CGPoint) {
+        (self.from, self.to) = (from, to)
+        length = hypot(to.x - from.x, to.y - from.y)
+    }
+
+    var isOver: Bool { gone >= length }
+    var place: CGPoint {
+        let share = length > 0 ? gone / length : 1
+        return CGPoint(x: from.x + (to.x - from.x) * share, y: from.y + (to.y - from.y) * share)
+    }
+
+    /// `usual` is in points a second. It takes a third of a second to get there, and as long to stop at the end.
+    mutating func step(_ time: CGFloat, pace usual: CGFloat) {
+        let push = usual * 3
+        pace += min(max(usual - pace, -push * time), push * time)
+        pace = min(pace, (2 * push * (length - gone)).squareRoot() + 3)
+        gone = min(gone + pace * time, length)
+    }
+
+    mutating func stop() { pace = 0 }
+}
+
 // MARK: - Notch
 
 /// A pet that lives in the shelf has no presence on the desktop at all: its
@@ -91,7 +122,7 @@ struct NotchPlacement: PlacementStrategy {
 
 struct DockPlacement: PlacementStrategy {
     func update(_ pet: WalkerCharacter, context ctx: PlacementContext) {
-        pet.update(dockX: ctx.dockX, dockWidth: ctx.dockWidth, dockTopY: ctx.dockTopY)
+        pet.update(dockX: ctx.dockX, dockWidth: ctx.dockWidth, dockTopY: ctx.dockTopY, now: ctx.now)
     }
 }
 
@@ -99,64 +130,36 @@ struct DockPlacement: PlacementStrategy {
 
 struct FreeRoamPlacement: PlacementStrategy {
     func update(_ pet: WalkerCharacter, context ctx: PlacementContext) {
-        let bounds = ctx.screen.visibleFrame.insetBy(dx: 20, dy: 20)
-        pet.currentTravelDistance = max(bounds.width - pet.displayWidth, 0)
-
         if pet.isIdleForPopover {
             pet.updatePopoverPosition()
             pet.updateThinkingBubble()
             return
         }
-
-        if pet.isPaused {
-            if ctx.now >= pet.pauseEndTime {
-                pet.roamTargetX = bounds.minX + CGFloat.random(in: 0...bounds.width)
-                pet.roamTargetY = bounds.minY + CGFloat.random(in: 0...bounds.height)
-                pet.startWalk()
-                pet.roamY = pet.roamTargetY ?? bounds.midY
-            } else {
-                let charFrame = pet.window.frame
-                pet.window.setFrameOrigin(NSPoint(x: charFrame.origin.x,
-                                                  y: charFrame.origin.y))
-                return
-            }
+        if pet.isPaused, ctx.now >= pet.pauseEndTime {
+            pet.startWalk(from: pet.window.frame.origin, to: somewhereNear(pet, on: ctx.screen))
         }
-
         if pet.isWalking {
-            // Free-roam shares the dock walk's scaled-elapsed integrator so
-            // velocity stays continuous when `walkSpeedMultiplier` flips.
-            let wantsHold = pet.shouldHoldForActivity
-                && pet.motionHoldStates.contains(pet.spriteState)
-            if wantsHold {
-                let frame = pet.window.frame
-                pet.window.setFrameOrigin(NSPoint(x: frame.origin.x,
-                                                  y: frame.origin.y))
-                pet.updateThinkingBubble()
-                return
+            if pet.shouldHoldForActivity && pet.motionHoldStates.contains(pet.spriteState) {
+                pet.holdWalk(at: ctx.now)
+            } else {
+                pet.window.setFrameOrigin(pet.walkOn(ctx.now))
+                if pet.isWalkOver { pet.enterPause() }
             }
-            let elapsed = pet.advanceScaledElapsed(now: ctx.now)
-            let videoTime = min(elapsed, pet.videoDuration)
-            let walkNorm = elapsed >= pet.videoDuration ? 1.0 : pet.movementPosition(at: videoTime)
-
-            let startX = pet.window.frame.origin.x
-            let targetX = pet.roamTargetX ?? startX
-            let startY = pet.window.frame.origin.y
-            let targetY = pet.roamTargetY ?? startY
-
-            let x = startX + (targetX - startX) * walkNorm
-            let y = startY + (targetY - startY) * walkNorm
-
-            pet.goingRight = targetX >= startX
-            pet.updateFlip()
-
-            if elapsed >= pet.videoDuration {
-                pet.enterPause()
-                return
-            }
-            pet.window.setFrameOrigin(NSPoint(x: x, y: y))
         }
-
         pet.updateThinkingBubble()
+    }
+
+    /// A stroll away, and never partly off the display.
+    private func somewhereNear(_ pet: WalkerCharacter, on screen: NSScreen) -> CGPoint {
+        let edge = screen.visibleFrame.insetBy(dx: 20, dy: 20), here = pet.window.frame.origin
+        let way = CGFloat.random(in: 0..<(2 * .pi)), far = CGFloat.random(in: 150...420)
+        func turned(_ at: CGFloat, by step: CGFloat, from low: CGFloat, to high: CGFloat) -> CGFloat {
+            // Walks away from an edge it would run into.
+            let there = at + step
+            return min(max(there < low || there > high ? at - step : there, low), max(low, high))
+        }
+        return CGPoint(x: turned(here.x, by: far * cos(way), from: edge.minX, to: edge.maxX - pet.displayWidth),
+                       y: turned(here.y, by: far * sin(way) * 0.6, from: edge.minY, to: edge.maxY - pet.displayHeight))
     }
 }
 

@@ -33,26 +33,48 @@ struct ProviderGlyph: Shape {
             p.addQuadCurve(to: at(12, 20.5), control: at(13, 13))
             p.addQuadCurve(to: at(3.5, 12), control: at(11, 13))
             p.addQuadCurve(to: at(12, 3.5), control: at(11, 11))
+        case .opencode:
+            p.addRect(CGRect(origin: at(6, 4), size: CGSize(width: rect.width * 12 / 24, height: rect.height * 16 / 24)))
+            p.addRect(CGRect(origin: at(10.2, 10.6), size: CGSize(width: rect.width * 3.6 / 24, height: rect.height * 5.2 / 24)))
         }
         return p
     }
 }
 
-/// Our own mark in one line: a round head with two eyes.
+/// The app's mark, as on its icon: the notch, awake. The eyes are holes, because
+/// the menu bar only looks at how opaque a picture is.
+enum AppMark {
+    /// In a square of 24 with y pointing down. Straight edges fall on whole pixels at 18 points.
+    static let path: CGPath = {
+        func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x / 1.5, y: y / 1.5) }
+        let body = CGMutablePath()
+        body.move(to: at(1, 2))
+        body.addQuadCurve(to: at(5, 6), control: at(5, 2))
+        body.addArc(tangent1End: at(5, 23), tangent2End: at(12, 23), radius: 7 / 1.5)
+        body.addArc(tangent1End: at(31, 23), tangent2End: at(31, 16), radius: 7 / 1.5)
+        body.addLine(to: at(31, 6))
+        body.addQuadCurve(to: at(35, 2), control: at(31, 2))
+        body.closeSubpath()
+        let tail = CGMutablePath()
+        tail.move(to: at(25, 20))
+        tail.addArc(center: at(29, 27), radius: 4 / 1.5, startAngle: .pi, endAngle: -0.3, clockwise: true)
+        let eyes = CGMutablePath()
+        for x in [12.0, 21.5] { eyes.addEllipse(in: CGRect(origin: at(x - 2.75, 7.5), size: CGSize(width: 5.5 / 1.5, height: 9.5 / 1.5))) }
+        return body.union(tail.copy(strokingWithWidth: 4 / 1.5, lineCap: .round, lineJoin: .round, miterLimit: 4)).subtracting(eyes)
+    }()
+}
+
 struct PetMark: View {
     var size: CGFloat = 15
 
+    private struct Mark: Shape {
+        func path(in rect: CGRect) -> Path {
+            Path(AppMark.path).applying(CGAffineTransform(translationX: rect.minX, y: rect.minY).scaledBy(x: rect.width / 24, y: rect.height / 24))
+        }
+    }
+
     var body: some View {
-        Circle().strokeBorder(style: StrokeStyle(lineWidth: size * 0.093))
-            .overlay {
-                HStack(spacing: size * 0.17) {
-                    Capsule(style: .circular).frame(width: size * 0.12, height: size * 0.23)
-                    Capsule(style: .circular).frame(width: size * 0.12, height: size * 0.23)
-                }
-                .offset(y: -size * 0.02)
-            }
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
+        Mark().frame(width: size, height: size).accessibilityHidden(true)
     }
 }
 
@@ -119,13 +141,23 @@ struct TurnMeta: View {
     var body: some View {
         if let startedAt {
             if let endedAt {
-                Text(line(endedAt.timeIntervalSince(startedAt)))
+                text(endedAt.timeIntervalSince(startedAt))
             } else {
                 TimelineView(.periodic(from: startedAt, by: 1)) { context in
-                    Text(line(NotchMotion.clock(context.date).timeIntervalSince(startedAt)))
+                    text(NotchMotion.clock(context.date).timeIntervalSince(startedAt))
                 }
             }
         }
+    }
+
+    private func text(_ seconds: TimeInterval) -> some View { Text(line(seconds)).accessibilityLabel(Self.said(seconds, usage)) }
+
+    /// In whole words, for VoiceOver: "3 minutes, 4 seconds, 22,104 tokens, $0.28".
+    static func said(_ seconds: TimeInterval, _ usage: TurnUsage?) -> String {
+        var parts = [Duration.seconds(max(0, seconds.rounded(.down))).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))]
+        if let t = usage?.tokens, t > 0 { parts.append("\(t.formatted()) tokens") }
+        if let c = usage?.costUSD, c > 0 { parts.append(c < 0.01 ? "less than a cent" : TurnUsage.money(c)) }
+        return parts.joined(separator: ", ")
     }
 
     private func line(_ seconds: TimeInterval) -> String {
@@ -142,7 +174,8 @@ struct StatusChip: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            Image(systemName: status.symbol).font(.system(size: 9, weight: .bold))
+            // A tick would be read as "selected".
+            Image(systemName: status.symbol).font(.system(size: 9, weight: .bold)).accessibilityHidden(true)
             Text(status.label.lowercased()).font(.system(size: 11, weight: .semibold))
         }
         .foregroundStyle(status.color)
@@ -209,6 +242,26 @@ struct IconButton: View {
 extension View {
     /// The raised card every body sits on.
     func notchCard() -> some View {
-        background(RoundedRectangle(cornerRadius: NotchTheme.cardRadius, style: .continuous).fill(NotchTheme.card))
+        let shape = RoundedRectangle(cornerRadius: NotchTheme.cardRadius, style: .continuous)
+        return background { shape.fill(NotchTheme.card).edged(shape) }
+    }
+
+    /// An outline for what otherwise stands out by its shade alone. Only there
+    /// for anyone who has turned on Increase Contrast. Where the corners take up
+    /// the whole height, a continuous one leaves a stray line at each end.
+    func edged(_ shape: some InsettableShape) -> some View { modifier(Edge(shape: shape)) }
+
+    /// Read once and as this. Text that can be selected is there twice otherwise.
+    func spoken(_ text: String) -> some View {
+        accessibilityElement(children: .ignore).accessibilityAddTraits(.isStaticText).accessibilityLabel(text)
+    }
+}
+
+private struct Edge<S: InsettableShape>: ViewModifier {
+    let shape: S
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        content.overlay { if contrast == .increased { shape.strokeBorder(NotchTheme.hairline, lineWidth: 1).allowsHitTesting(false) } }
     }
 }

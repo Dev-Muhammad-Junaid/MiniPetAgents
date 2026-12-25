@@ -127,7 +127,7 @@ enum SessionSelfTest {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         w.listen(at: socket)
         var claude: String?, isReady = false
-        ShellEnvironment.findBinary(name: "claude", fallbackPaths: [NSHomeDirectory() + "/.local/bin/claude"]) { claude = $0; isReady = true }
+        ShellEnvironment.resolve { _ in claude = ShellEnvironment.find(["claude"]); isReady = true }
         wait(until: { isReady }, for: 12)
         guard let claude, let plugin = ClaudePlugin.bundled else { print("  FAIL  Claude Code was not found"); return 1 }
         var runs: [Process] = []

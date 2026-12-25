@@ -32,18 +32,35 @@ final class NotchCommandCentre: NSObject {
     private var lastSwipeAt: TimeInterval = 0
     private var wheelTravel: CGFloat = 0
 
-    private static let frontKey = "notch.frontPet"
-    /// Room round the largest shelf for its ears.
-    private static let margin: CGFloat = 24
-    private static let tallest: CGFloat = 560
+    /// Who has something to say when the shelf is opened. Nobody in checks and
+    /// films, which have no app around them.
+    lazy var introduction: () -> NotchModel.Greeting? = { [weak self] in self?.controller == nil ? nil : Welcome.introduction() }
 
-    /// `geometry` is only given by tests and snapshots, which run beyond the
-    /// edge of the display.
-    init(controller: PetAgentsController?, geometry: NotchGeometry? = nil) {
+    private static let frontKey = "notch.frontPet"
+    /// Room round the largest shelf, for its ears and for the moment it swings
+    /// a little too far while it grows.
+    private static let margin: CGFloat = 24
+
+    init(controller: PetAgentsController) {
         self.controller = controller
-        model = NotchModel(geometry: geometry ?? NotchGeometry(Self.preferredScreen(pinned: controller?.pinnedScreenIndex ?? -1)))
+        model = NotchModel(geometry: NotchGeometry(Self.preferredScreen(pinned: controller.pinnedScreenIndex)))
         super.init()
         wireActions()
+    }
+
+    /// The real thing for checks and films: with no app around it, past the edge
+    /// of every display, and with no claim to the keyboard. Somebody may be at work
+    /// in another app while they run.
+    init(beyondDisplaysBy gap: CGFloat) {
+        let away = (NSScreen.screens.map(\.frame.maxX).max() ?? 4_000) + gap
+        model = NotchModel(geometry: NotchGeometry(screen: CGRect(x: away, y: 0, width: 1512, height: 982), safeTop: 32,
+                                                   left: CGRect(x: away, y: 950, width: 663.5, height: 32),
+                                                   right: CGRect(x: away + 848.5, y: 950, width: 663.5, height: 32), menuBar: 33))
+        takesKeyboard = false
+        super.init()
+        wireActions()
+        let g = model.geometry
+        pointerLocation = { NSPoint(x: g.centreX, y: g.screen.maxY - 10) }
     }
 
     deinit { stop() }
@@ -136,7 +153,7 @@ final class NotchCommandCentre: NSObject {
 
     private func frame(for g: NotchGeometry) -> NSRect {
         let size = CGSize(width: min(NotchGeometry.expandedWidth + Self.margin * 2, g.screen.width),
-                          height: min(Self.tallest, g.screen.height * 0.75) + g.topInset)
+                          height: g.topInset + g.tallest + Self.margin)
         return NSRect(x: (g.centreX - size.width / 2).rounded(), y: g.screen.maxY - size.height,
                       width: size.width, height: size.height)
     }
@@ -184,8 +201,10 @@ final class NotchCommandCentre: NSObject {
         if new != old {
             if old == .hidden { appear() }
             if old == .expanded { leftPanel() }
+            if new == .expanded { introduce() }
             if new == .hidden { giveBackKeyboard() }
             depart(for: model.perch(in: new, model.mode))
+            catchUp()
             let flight = model.flight?.id
             let motion = new == .hidden || (new == .resting && old == .expanded) ? NotchMotion.close : NotchMotion.open
             let change = { self.model.stage = new }
@@ -204,6 +223,12 @@ final class NotchCommandCentre: NSObject {
         schedule()
     }
 
+    /// Also takes the card away again if one of ours has been added since.
+    private func introduce() {
+        guard !model.isDemo, model.greeting == nil || model.greeting?.kind == .newPets else { return }
+        model.greeting = introduction()
+    }
+
     private var flights = 0
 
     /// Lift the front pet off its perch so it can run to the next one, with the
@@ -215,11 +240,14 @@ final class NotchCommandCentre: NSObject {
         flights += 1
         let id = flights
         model.flight = .init(id: id, pet: pet, state: next.x > here.x ? .runRight : .runLeft)
-        panel?.contentView?.layoutSubtreeIfNeeded()
         // While it travels the pet is drawn nowhere else, so an animation that
         // never reports back must not be able to leave it missing.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.9 * NotchMotion.slowdown) { [weak self] in self?.land(id) }
     }
+
+    /// Draw what has changed so far. A view that is already waiting for an ordinary
+    /// update would take the next change along with it, and jump instead of move.
+    private func catchUp() { panel?.contentView?.layoutSubtreeIfNeeded() }
 
     private func land(_ id: Int?) {
         if let id, model.flight?.id == id { model.flight = nil }
@@ -229,6 +257,7 @@ final class NotchCommandCentre: NSObject {
     private func animate(to perch: NotchModel.Perch?, _ change: @escaping () -> Void) {
         guard model.stage == .expanded, panel?.isVisible == true else { return change() }
         depart(for: perch)
+        catchUp()
         let flight = model.flight?.id
         withAnimation(NotchMotion.pick(NotchMotion.morph, reduceMotion: Self.reduceMotion), change) { [weak self] in
             self?.land(flight)
@@ -418,7 +447,9 @@ final class NotchCommandCentre: NSObject {
 
     private func rememberFront() {
         guard !model.isDemo, let id = model.front?.id else { return }
-        UserDefaults.standard.set(id, forKey: Self.frontKey)
+        // Without the app around it this is a check or a film, and those leave
+        // your settings alone.
+        if controller != nil { UserDefaults.standard.set(id, forKey: Self.frontKey) }
         setNeedsRefresh()
     }
 
@@ -496,9 +527,25 @@ final class NotchCommandCentre: NSObject {
             model.asks = installed.flatMap { pet in
                 PetConversation.of(pet.slug).pending.map { NotchModel.Ask(pet: pet.slug, request: $0) }
             } + SessionWatcher.shared.held.map { NotchModel.Ask(pet: $0.session, request: $0.request) }
-            set(\.lines, model.front.map { $0.elsewhere == nil ? NotchModel.lines(from: PetConversation.of($0.id)) : [] } ?? [])
+            loadLines()
         }
         updateHold()
+    }
+
+    private func loadLines() {
+        let pet = model.front
+        set(\.talk, .init(pet: pet?.id, lines: model.isDemo ? NotchDemoData.lines(for: pet)
+            : pet.map { $0.elsewhere == nil ? NotchModel.lines(from: PetConversation.of($0.id)) : [] } ?? []))
+    }
+
+    /// Another pet is in front, and its card and words come one picture later.
+    /// All of a pet at once is more than one picture has time for, and halfway
+    /// between two pets there are no words to be seen.
+    private func follow() {
+        guard model.carousel.isMoving || isSwiping else { return loadLines() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in
+            withAnimation(NotchMotion.morph) { self?.loadLines() }
+        }
     }
 
     /// Assigning an equal value would still redraw everything that reads it.
@@ -557,10 +604,19 @@ final class NotchCommandCentre: NSObject {
     }
 
     func announce(_ id: String, _ status: PetStatus, for seconds: TimeInterval) {
-        guard stages.stage != .expanded, NotchSettings.opensForNews else { return }
+        guard NotchSettings.opensForNews else { return }
+        if let pet = model.pets.first(where: { $0.id == id }) { say("\(pet.name): \(status.label)") }
+        guard stages.stage != .expanded else { return }
         model.notice = .init(pet: id, status: status)
         stages.alert(until: now() + seconds)
         apply()
+    }
+
+    /// For VoiceOver. Nothing happens if it is off.
+    private func say(_ text: String) {
+        guard let panel, NSWorkspace.shared.isVoiceOverEnabled else { return }
+        NSAccessibility.post(element: panel, notification: .announcementRequested,
+                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
     // MARK: - Actions
@@ -577,7 +633,18 @@ final class NotchCommandCentre: NSObject {
             self?.dismiss()
             SettingsWindowController.shared.show(.agents)
         }
-        model.actions.addStarters = { [weak self] in Welcome.install(Welcome.starters); self?.refresh() }
+        model.actions.addStarters = { [weak self] in
+            guard let self else { return }
+            let first = Welcome.starters[0], hasRow = !self.model.pets.isEmpty
+            Welcome.moveIn { [weak self] new in
+                new.forEach { self?.controller?.providerChanged(slug: $0) }
+                self?.refresh()
+            }
+            self.model.endGreeting()
+            self.refresh()
+            if hasRow { self.model.select(id: first) } else { self.model.bringToFront(first) }
+        }
+        model.actions.introduced = { [weak self] in if self?.controller != nil { Welcome.introduced() } }
         model.actions.send = { [weak self] slug, text in
             guard let self else { return }
             if self.model.isDemo { NotchDemoData.sent(text); self.refresh() } else { PetConversation.of(slug).send(text) }
@@ -604,7 +671,7 @@ final class NotchCommandCentre: NSObject {
         model.actions.fix = { remedy in
             if case .signIn(let provider) = remedy { SignIn.start(provider) }
         }
-        model.actions.addPet = { [weak self] in self?.dismiss(); PetGalleryWindowController.shared.show() }
+        model.actions.addPet = { [weak self] in self?.dismiss(); AddPetWindowController.shared.show() }
         model.actions.settings = { [weak self] in self?.dismiss(); SettingsWindowController.shared.show() }
         model.actions.quit = { NSApp.terminate(nil) }
         model.actions.dismiss = { [weak self] in self?.dismiss() }
@@ -619,6 +686,10 @@ final class NotchCommandCentre: NSObject {
         }
         model.actions.layoutChanged = { [weak self] in self?.layoutChanged() }
         model.actions.carouselMoved = { [weak self] in self?.startSettling() }
+        model.actions.frontChanged = { [weak self] in
+            self?.follow()
+            if self?.stages.stage == .expanded, let pet = self?.model.front { self?.say("\(pet.name), \(pet.status.label)") }
+        }
         model.actions.callHome = { [weak self] in
             self?.controller?.callEveryoneHome()
             self?.refresh()
