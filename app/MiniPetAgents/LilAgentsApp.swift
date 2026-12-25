@@ -87,8 +87,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         SettingsWindowController.shared.controller = controller
         controller?.start()
         menuBar = MenuBarController(controller: controller) { [weak self] in
-            self?.updaterController.checkForUpdates(nil)
+            if let page = Self.versionsPage() { NSWorkspace.shared.open(page) } else { self?.updaterController.checkForUpdates(nil) }
         }
+    }
+
+    /// Where to look for a new version by hand. Nil once the app has a feed to
+    /// ask, which comes together with this key. See RELEASING.md.
+    static func versionsPage(_ info: [String: Any]? = Bundle.main.infoDictionary) -> URL? {
+        info?["SUPublicEDKey"] == nil ? URL(string: "https://github.com/Dev-Muhammad-Junaid/MiniPetAgents/releases") : nil
     }
 
     func applicationWillTerminate(_ notification: Notification) {

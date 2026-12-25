@@ -180,6 +180,8 @@ enum NotchSelfTest {
             }
         }
         expect(dead(menu).isEmpty, "has no item that does nothing")
+        expect(AppDelegate.versionsPage()?.lastPathComponent == "releases" && AppDelegate.versionsPage(["SUPublicEDKey": "key"]) == nil,
+               "checking for updates opens the versions on GitHub, until there is a feed to ask")
         guard let pet = pets.first else { return }
         let ask = PermissionRequest(id: "t", provider: .claude, tool: "Bash", input: ["command": "ls"])
         menu.removeAllItems()
