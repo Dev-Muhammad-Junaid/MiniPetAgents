@@ -57,7 +57,7 @@ final class AgentCheck {
     func state(_ p: AgentProvider) -> State { states[p] ?? .checking }
 
     func run() {
-        for provider in AgentProvider.selectableCases {
+        for provider in AgentProvider.allCases {
             if states[provider] == nil { states[provider] = .checking }
             Task { @MainActor in self.states[provider] = await Self.look(for: provider) }
         }
@@ -95,8 +95,8 @@ final class AgentCheck {
             return reads(r.output, yes: "logged in as", no: "not logged in")
         case .gemini:
             return await Subprocess.run(path, ["login", "--status"]).map { $0.status == 0 }
-        case .copilot:
-            // Copilot offers no way to ask without starting a session.
+        case .copilot, .opencode:
+            // Copilot has no way to say. OpenCode has models that need no account.
             return nil
         }
     }

@@ -24,8 +24,8 @@ when it needs you, and jumps for joy when it is done.
 |---|---|
 | **See every Claude session** | Sessions you start in a terminal, an editor or the Claude app get a pet while they work. Nothing to set up. |
 | **Answer from the notch** | Allow or refuse a command, approve a plan or answer a question without finding the right window. Optional, and off until you turn it on. |
-| **Chat with any agent** | Claude Code, Codex, Copilot and Cursor, each through the command line tool you already have and are signed in to. |
-| **Ask first by default** | Each pet can ask before acting, edit files freely, or have full access. You choose per pet. |
+| **Chat with any agent** | Claude Code, Codex, Cursor, Gemini, Copilot and OpenCode, each through the command line tool you already have. |
+| **Ask first by default** | Each pet can ask before acting, edit files freely, or have full access. You choose per pet. Codex, Cursor and Copilot can't ask from here, so they only look until you allow more. |
 | **Activity** | What ran, how long it took and what it cost, across all of them. |
 | **Out of the way** | Closed, it is just your notch, and clicks go straight through. |
 
@@ -76,8 +76,15 @@ already, they get the job.
 |---|---|---|
 | Claude Code | `claude` | [claude.com/claude-code](https://claude.com/claude-code) |
 | Codex | `codex` | `npm i -g @openai/codex` |
-| Copilot | `copilot` | `npm i -g @github/copilot` |
 | Cursor | `cursor-agent` | [cursor.com/cli](https://cursor.com/cli) |
+| Gemini | `agy` | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` |
+| Copilot | `copilot` | `npm i -g @github/copilot` |
+| OpenCode | `opencode` | [opencode.ai](https://opencode.ai) |
+
+Gemini and OpenCode are spoken to in the
+[Agent Client Protocol](https://agentclientprotocol.com). Another agent that
+knows it needs little more than a name and a colour in
+[AgentSession.swift](app/MiniPetAgents/AgentSession.swift).
 
 ## The pets
 
@@ -119,6 +126,7 @@ The app never reads your passwords or keys.
 APP="path/to/Mini Pet Agents.app/Contents/MacOS/Mini Pet Agents"
 "$APP" --self-test-features    # everything that needs no account
 "$APP" --self-test-agents      # one real message to each agent you have
+"$APP" --self-test-approvals   # do they ask, and is the answer followed?
 "$APP" --self-test-sessions    # two real Claude sessions, answered by the app
 "$APP" --self-test-petdex      # finds, fetches and adds one real pet
 "$APP" --snapshot-notch out/   # a picture of every state
@@ -134,7 +142,7 @@ in [the test plan](docs/TEST-PLAN.md).
 |---|---|
 | The notch | `NotchCommandCentre`, `NotchModel`, `NotchViews`, `NotchChat`, `NotchGeometry` |
 | Sessions from elsewhere | `SessionWatcher`, `HookServer`, `ClaudePlugin/` |
-| Talking to each agent | `ClaudeSession`, `CodexSession`, `CopilotSession`, `CursorSession`, `PetConversation` |
+| Talking to each agent | `AgentSession`, `AgentProcess`, `ClaudeSession`, `ACPSession`, `CodexSession`, `CopilotSession`, `CursorSession`, `PetConversation` |
 | Pets on the desktop | `WalkerCharacter`, `PlacementMode`, `BehaviorPlanner` |
 | Pets that are drawn live | `Pets.msl`, `Puppet`, `PuppetRenderer`, `PuppetStage` |
 | Pets from petdex | `PetLibrary`, `PetPack`, `SpriteView`, `AddPetWindow`, `Petdex` |
@@ -148,7 +156,8 @@ in [the test plan](docs/TEST-PLAN.md).
 - Only Claude Code sessions are seen from outside. Codex and others are next.
 - Questions from Claude's own helpers (subagents) can be answered only where the
   session runs.
-- Antigravity (`agy`) works but is hidden, since it is not made for short chats.
+- OpenCode works without helpers unless it has full access. They have no way to
+  ask, and would wait for good.
 
 ## License
 

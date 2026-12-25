@@ -6,7 +6,6 @@ import AppKit
 enum Welcome {
     /// The pets drawn for this app, in the order they are handed out.
     static let starters = ["pip", "moss", "ember", "iris", "bolt"]
-    private static let agents: [AgentProvider] = [.claude, .codex, .cursor, .copilot]
     private static let introducedKey = "welcome.introducedOurs"
 
     static var folder: URL? { Bundle.main.url(forResource: "StarterPets", withExtension: nil) }
@@ -35,13 +34,13 @@ enum Welcome {
     /// Who gets whom. With no agent installed yet there is still one pet, to
     /// say what is missing.
     static func pairs(for found: Set<AgentProvider>, among slugs: [String] = starters) -> [(slug: String, provider: AgentProvider)] {
-        let here = agents.filter(found.contains)
+        let here = AgentProvider.allCases.filter(found.contains)
         return Array(zip(slugs, here.isEmpty ? [.claude] : here))
     }
 
     @MainActor private static func agentsHere() async -> Set<AgentProvider> {
         await withTaskGroup(of: AgentProvider?.self) { group in
-            for agent in agents {
+            for agent in AgentProvider.allCases {
                 group.addTask { if case .found = await AgentCheck.look(for: agent) { return agent } else { return nil } }
             }
             return await group.reduce(into: Set<AgentProvider>()) { if let agent = $1 { $0.insert(agent) } }

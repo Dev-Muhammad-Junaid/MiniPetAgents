@@ -143,6 +143,7 @@ enum SignIn {
         case .copilot: return "copilot login"
         case .cursor:  return "cursor-agent login"
         case .gemini:  return "agy login"
+        case .opencode: return "opencode auth login"
         }
     }
 

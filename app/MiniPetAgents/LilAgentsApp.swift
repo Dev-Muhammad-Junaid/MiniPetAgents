@@ -19,6 +19,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                                                          userDriverDelegate: nil)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Writing to a CLI that has just died must be an error, not a crash.
+        signal(SIGPIPE, SIG_IGN)
         // Headless provider self-test. Runs the real session classes — argv,
         // streaming, output parsing, turn completion — and exits. No menubar,
         // no pets, no windows. See AgentSelfTest.
@@ -45,6 +47,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             return NotchSnapshots.tour(into: URL(fileURLWithPath: CommandLine.arguments[i + 1]), part: min(max(Int(CommandLine.arguments[i + 2]) ?? 1, 1), 5))
         }
         if CommandLine.arguments.contains("--self-test-sessions") { exit(SessionSelfTest.runLive()) }
+        if CommandLine.arguments.contains("--self-test-approvals") {
+            NSApp.setActivationPolicy(.prohibited)
+            let args = CommandLine.arguments
+            exit(ACPSelfTest.runLive(only: args.firstIndex(of: "--only").flatMap { $0 + 1 < args.count ? args[$0 + 1].split(separator: ",").map(String.init) : nil }))
+        }
         if CommandLine.arguments.contains("--self-test-edges") {
             NSApp.setActivationPolicy(.prohibited)
             let args = CommandLine.arguments
@@ -72,8 +79,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             return NotchSnapshots.film(into: URL(fileURLWithPath: CommandLine.arguments[i + 1]), only: Set(acts))
         }
 
-        // Writing to a CLI that has just died must be an error, not a crash.
-        signal(SIGPIPE, SIG_IGN)
         NSApp.setActivationPolicy(.accessory)
         PetLibrary.clearLegacyPinnedOrigins()
         controller = PetAgentsController()

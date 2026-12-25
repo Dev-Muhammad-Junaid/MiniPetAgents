@@ -51,6 +51,7 @@ enum AgentSelfTest {
             say("  \(mark)  \(provider.rawValue.padding(toLength: 10, withPad: " ", startingAt: 0)) \(detail)")
         }
 
+        cleanUp()
         say("")
         say(anyFailed
             ? "A provider failed inside the app's own session layer."
@@ -72,7 +73,7 @@ enum AgentSelfTest {
             return .skipped("\(provider.binaryCandidates.joined(separator: "/")) not installed")
         }
 
-        let session = provider.createSession()
+        let session = AgentSelfTest.session(provider)
         var streamed = ""
         var failure: String?
         var finished = false
@@ -119,6 +120,21 @@ enum AgentSelfTest {
         }
     }
 
+    /// The checks give agents an empty folder, so that nobody's files are touched.
+    private static let folder: URL = {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("mpa-check-\(getpid())")
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }()
+
+    fileprivate static func session(_ provider: AgentProvider) -> AgentSession {
+        let session = provider.createSession()
+        session.workingDirectory = folder
+        return session
+    }
+
+    fileprivate static func cleanUp() { try? FileManager.default.removeItem(at: folder) }
+
     fileprivate static func installedBinary(for provider: AgentProvider) -> String? { ShellEnvironment.find(provider.binaryCandidates) }
 
     private static func oneLine(_ s: String) -> String {
@@ -158,6 +174,7 @@ enum FeatureSelfTest {
         missingBinaries()
         activityFeed()
         AdapterSelfTest.run(expect: expect, section: section)
+        ACPSelfTest.run(expect: expect, section: section)
         SessionSelfTest.run(expect: expect, section: section)
         NotchSelfTest.run(expect: expect, section: section)
         section("your own things")
@@ -620,7 +637,7 @@ enum EdgeSelfTest {
     static func run(provider asked: AgentProvider?) -> Never {
         setvbuf(stdout, nil, _IONBF, 0)
         print("")
-        let choices = asked.map { [$0] } ?? [.codex, .claude, .copilot, .gemini, .cursor]
+        let choices = asked.map { [$0] } ?? [.codex, .claude, .copilot, .gemini, .opencode, .cursor]
         guard let provider = choices.first(where: { AgentSelfTest.installedBinary(for: $0) != nil }) else {
             print("Not run: \(asked.map { "\($0.displayName) is not" } ?? "no agent is") installed on this Mac.")
             fflush(stdout)
@@ -631,6 +648,7 @@ enum EdgeSelfTest {
         busyDuringTurn(provider)
         killedMidTurn(provider)
         terminateIsClean(provider)
+        AgentSelfTest.cleanUp()
         print("")
         print(failures == 0
               ? "All \(checks) edge-case checks passed."
@@ -642,7 +660,7 @@ enum EdgeSelfTest {
     /// E-08 — a stale per-pet working directory must produce a visible error,
     /// not a pet stuck in the thinking pose forever.
     private static func badWorkingDirectory(_ provider: AgentProvider) {
-        let session = provider.createSession()
+        let session = AgentSelfTest.session(provider)
         session.workingDirectory = URL(fileURLWithPath: "/nope/does/not/exist-\(UUID().uuidString)")
         var reported: String?
         var settled = false
@@ -662,7 +680,7 @@ enum EdgeSelfTest {
     /// E-05 — the agent counts as busy for as long as its turn runs, and not
     /// after. That a second message is refused meanwhile is a feature check.
     private static func busyDuringTurn(_ provider: AgentProvider) {
-        let session = provider.createSession()
+        let session = AgentSelfTest.session(provider)
         session.start()
         pump(until: { session.isRunning }, for: 15)
         session.send(message: "Count slowly to twenty, one number per line.")
@@ -676,15 +694,16 @@ enum EdgeSelfTest {
     /// E-03 — the CLI dying mid-turn must surface and clear, so the pet
     /// recovers rather than sitting in the thinking pose.
     private static func killedMidTurn(_ provider: AgentProvider) {
-        let session = provider.createSession()
-        var settled = false
+        let session = AgentSelfTest.session(provider)
+        var settled = false, hasBegun = false
+        session.onText = { _ in hasBegun = true }
         session.onError = { _ in settled = true }
         session.onTurnComplete = { settled = true }
         session.onProcessExit = { settled = true }
         session.start()
         pump(until: { session.isRunning }, for: 15)
-        session.send(message: "Count slowly to fifty, one number per line.")
-        pump(until: { session.isBusy }, for: 10)
+        session.send(message: "Count to four hundred in words, one number per line.")
+        pump(until: { hasBegun || settled }, for: 30)
 
         // Kill the child out from under the session.
         // Only this process's own children: matching by name would also end
@@ -701,7 +720,7 @@ enum EdgeSelfTest {
     /// E-12 — quitting with a turn in flight must leave nothing behind, and
     /// terminate must be safe to call twice.
     private static func terminateIsClean(_ provider: AgentProvider) {
-        let session = provider.createSession()
+        let session = AgentSelfTest.session(provider)
         session.start()
         pump(until: { session.isRunning }, for: 15)
         session.send(message: "Count slowly to fifty, one number per line.")
@@ -713,6 +732,8 @@ enum EdgeSelfTest {
         expect(!session.isBusy, "E-12 terminate clears the busy flag")
         session.terminate()   // must not crash
         expect(true, "E-12 terminate is safe to call twice")
+        pump(until: { shell("/usr/bin/pgrep", ["-P", "\(getpid())"]) != 0 }, for: 5)
+        expect(shell("/usr/bin/pgrep", ["-P", "\(getpid())"]) != 0, "E-12 and leaves no process running")
     }
 
     // MARK: harness

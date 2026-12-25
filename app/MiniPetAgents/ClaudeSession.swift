@@ -22,13 +22,6 @@ final class ClaudeSession: AgentSession {
         isRunning = launch(args, takesInput: true)
     }
 
-    override func ended(_ status: Int32) {
-        isRunning = false
-        if isBusy, let lastWords { fail(lastWords) }
-        isBusy = false
-        onProcessExit?()
-    }
-
     override func send(message: String, attachments: [ChatAttachment] = []) {
         guard isRunning else { return }
         isBusy = true

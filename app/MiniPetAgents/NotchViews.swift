@@ -606,12 +606,15 @@ struct AskCard: View {
         case .plan: return "\(pet.name) has a plan"
         case .questions(let q): return q[min(step, q.count - 1)].text
         case .tool:
-            switch StatusWords.work(forTool: ask.request.tool) {
-            case .running: return "\(pet.name) wants to run a command"
-            case .editing: return "\(pet.name) wants to change a file"
-            case .web:     return "\(pet.name) wants to go online"
-            default:       return "\(pet.name) wants to use \(ask.request.tool)"
+            let tool = ask.request.tool
+            let wish = switch StatusWords.work(forTool: tool) {
+            case .running: "run a command"
+            case .editing: tool == "Delete" ? "delete a file" : tool == "Move" ? "move a file" : "change a file"
+            case .reading: "read a file"
+            case .web:     "go online"
+            default:       "use \(tool)"
             }
+            return "\(pet.name) wants to \(wish)"
         }
     }
 
@@ -628,7 +631,7 @@ struct AskCard: View {
             HStack(spacing: 8) {
                 Spacer()
                 Button("Deny") { model.actions.decide(ask, .deny) }.buttonStyle(PillButtonStyle())
-                if !ask.request.suggestions.isEmpty {
+                if ask.request.chatRule != nil {
                     Button("Allow in this chat") { model.actions.decide(ask, .allowForChat) }.buttonStyle(PillButtonStyle())
                 }
                 Button("Allow once") { model.actions.decide(ask, .allow) }.buttonStyle(PillButtonStyle(kind: .primary))

@@ -33,6 +33,9 @@ struct ProviderGlyph: Shape {
             p.addQuadCurve(to: at(12, 20.5), control: at(13, 13))
             p.addQuadCurve(to: at(3.5, 12), control: at(11, 13))
             p.addQuadCurve(to: at(12, 3.5), control: at(11, 11))
+        case .opencode:
+            p.addRect(CGRect(origin: at(6, 4), size: CGSize(width: rect.width * 12 / 24, height: rect.height * 16 / 24)))
+            p.addRect(CGRect(origin: at(10.2, 10.6), size: CGSize(width: rect.width * 3.6 / 24, height: rect.height * 5.2 / 24)))
         }
         return p
     }

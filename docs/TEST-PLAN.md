@@ -9,12 +9,13 @@ Cheapest first:
 | CLI contract | `./scripts/check-agents.py` | the arguments we pass are still accepted |
 | Session layer | `"…/Mini Pet Agents" --self-test-agents` | a real turn through the app's own session classes |
 | Feature logic | `"…/Mini Pet Agents" --self-test-features` | the notch, sessions, what each agent prints, the live pets, walking, sprite packs, pets from petdex, preferences, damaged packs (over 300 checks) |
+| Approvals | `"…/Mini Pet Agents" --self-test-approvals` | Claude, Gemini and OpenCode, each asking first, editing freely and with full access, in empty folders of their own |
 | Outside sessions | `"…/Mini Pet Agents" --self-test-sessions` | two real Claude sessions with the plugin: one command allowed, one refused |
 | petdex | `"…/Mini Pet Agents" --self-test-petdex [word]` | the real list, a search, one real pet, and adding it to an empty folder. `--pictures <folder>` also draws the window |
-| Edge cases | `"…/Mini Pet Agents" --self-test-edges` | killed CLI, busy state, stale working dir, cleanup (10 checks), with the first agent that is installed or `--provider <name>` |
+| Edge cases | `"…/Mini Pet Agents" --self-test-edges` | killed CLI, busy state, stale working dir, cleanup (11 checks), with the first agent that is installed or `--provider <name>` |
 | Manual | this document | anything that needs a window, a sprite in motion or a pointer |
 
-All six are automated and gate a release (`RELEASING.md` step 0).
+All seven are automated and gate a release (`RELEASING.md` step 0).
 The manual cases below are the ones no script can reach — if you only have ten
 minutes, run the **smoke** set.
 
@@ -40,6 +41,10 @@ Legend: **[A]** automated · **[M]** manual · **[S]** in the smoke set.
 | P-12 **[M]** | Ask all pets… (broadcast) | Every spawned pet answers its own copy |
 | P-13 **[M]** | Attach a file, ask about it | Content reaches the agent |
 | P-14 **[M]** | Provider slash commands | Palette lists what the CLI advertised at init |
+| P-15 **[A]** | "Ask first", "Edit files" and "Full access" | `--self-test-approvals`: what was allowed is done, what was refused is not |
+| P-16 **[A]** | An agent that asks about a file outside the folder, behind a link, or hidden | Always asks, whatever the pet may do with files |
+| P-17 **[A]** | "Allow in this chat" | Covers that command, or changes in the folder. Never written to the agent's own settings |
+| P-18 **[A]** | An agent reports back and exits | The app rests: no more than 1 % of a core |
 
 ## 2. Adding and keeping pets
 

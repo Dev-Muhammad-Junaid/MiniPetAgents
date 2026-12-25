@@ -4,24 +4,13 @@ import AppKit
 // MARK: - Provider
 
 enum AgentProvider: String, CaseIterable, Codable {
-    case claude, codex, copilot, cursor, gemini
+    case claude, codex, cursor, gemini, copilot, opencode
 
     private static let defaultsKey = "selectedProvider"
 
-    /// Providers offered in the UI. Gemini/Antigravity is hidden for now: agy
-    /// is an autonomous coding agent with no chat-only mode, so it explores the
-    /// filesystem instead of replying like a pet. To bring it back, just drop
-    /// the filter below (GeminiSession is still wired up).
-    static var selectableCases: [AgentProvider] {
-        allCases.filter { $0 != .gemini }
-    }
-
     static var current: AgentProvider {
         get {
-            let raw = UserDefaults.standard.string(forKey: defaultsKey) ?? "claude"
-            let provider = AgentProvider(rawValue: raw) ?? .claude
-            // Never surface a hidden provider as the active default.
-            return selectableCases.contains(provider) ? provider : .claude
+            UserDefaults.standard.string(forKey: defaultsKey).flatMap(AgentProvider.init) ?? .claude
         }
         set {
             UserDefaults.standard.set(newValue.rawValue, forKey: defaultsKey)
@@ -32,12 +21,11 @@ enum AgentProvider: String, CaseIterable, Codable {
     static var isChosen: Bool { UserDefaults.standard.string(forKey: defaultsKey) != nil }
 
     /// The provider a pet really uses: its own choice, else the app default.
-    /// A pet pinned to a provider that is now hidden falls back too.
-    static func resolved(for slug: String) -> AgentProvider {
-        guard let own = PetLibrary.preferredProvider(for: slug), selectableCases.contains(own)
-        else { return current }
-        return own
-    }
+    static func resolved(for slug: String) -> AgentProvider { PetLibrary.preferredProvider(for: slug) ?? current }
+
+    /// Whether it can put a question to the app part-way through a turn. The
+    /// others are told what they may do when they start, and that is final.
+    var asksHere: Bool { [.claude, .gemini, .opencode].contains(self) }
 
     var displayName: String {
         switch self {
@@ -46,6 +34,7 @@ enum AgentProvider: String, CaseIterable, Codable {
         case .copilot: return "Copilot"
         case .cursor:  return "Cursor"
         case .gemini:  return "Gemini"
+        case .opencode: return "OpenCode"
         }
     }
 
@@ -61,6 +50,7 @@ enum AgentProvider: String, CaseIterable, Codable {
         case .copilot: return NSColor(red: 0.0,  green: 0.47, blue: 0.84, alpha: 1.0)  // Microsoft Copilot blue
         case .cursor:  return NSColor(red: 0.20, green: 0.46, blue: 0.99, alpha: 1.0)  // Cursor blue
         case .gemini:  return NSColor(red: 0.55, green: 0.56, blue: 0.60, alpha: 1.0)  // Gemini gem silver
+        case .opencode: return NSColor(red: 0.62, green: 0.60, blue: 0.58, alpha: 1.0)
         }
     }
 
@@ -72,6 +62,7 @@ enum AgentProvider: String, CaseIterable, Codable {
         case .copilot: return "logo-copilot"
         case .cursor:  return "logo-cursor"
         case .gemini:  return "logo-gemini"
+        case .opencode: return "logo-opencode"  // Not in the catalog, so the symbol below is used.
         }
     }
 
@@ -83,6 +74,7 @@ enum AgentProvider: String, CaseIterable, Codable {
         case .copilot: return "infinity"
         case .cursor:  return "play.fill"
         case .gemini:  return "cube.fill"
+        case .opencode: return "rectangle.portrait.inset.filled"
         }
     }
 
@@ -106,7 +98,9 @@ enum AgentProvider: String, CaseIterable, Codable {
         case .cursor:
             return "To install Cursor Agent, run this in Terminal:\n  curl https://cursor.com/install -fsS | bash\n\nThen add ~/.local/bin to your PATH if prompted."
         case .gemini:
-            return "Install Antigravity CLI (replaces Gemini CLI as of Google I/O 2026):\n  curl -fsSL https://antigravity.google/cli/install.sh | bash\n\nLegacy Gemini CLI (EOL June 18 2026):\n  npm install -g @google/gemini-cli"
+            return "Gemini runs in Google's Antigravity CLI. To install it, run this in Terminal:\n  \(installCommand)"
+        case .opencode:
+            return "To install, run this in Terminal:\n  \(installCommand)"
         }
     }
 
@@ -118,6 +112,7 @@ enum AgentProvider: String, CaseIterable, Codable {
         case .copilot: return "npm install -g @github/copilot"
         case .cursor:  return "curl https://cursor.com/install -fsS | bash"
         case .gemini:  return "curl -fsSL https://antigravity.google/cli/install.sh | bash"
+        case .opencode: return "curl -fsSL https://opencode.ai/install | bash"
         }
     }
 
@@ -127,7 +122,7 @@ enum AgentProvider: String, CaseIterable, Codable {
         case .codex:   return CodexSession()
         case .copilot: return CopilotSession()
         case .cursor:  return CursorSession()
-        case .gemini:  return GeminiSession()
+        case .gemini, .opencode: return ACPSession(self)
         }
     }
 
@@ -150,6 +145,7 @@ enum AgentProvider: String, CaseIterable, Codable {
         case .copilot: return ["copilot"]
         case .cursor:  return ["cursor-agent"]
         case .gemini:  return ["agy", "gemini"]
+        case .opencode: return ["opencode"]
         }
     }
 
@@ -161,6 +157,7 @@ enum AgentProvider: String, CaseIterable, Codable {
         case .copilot: return "Open Terminal and run:\n  copilot\nthen use /login."
         case .cursor:  return "Open Terminal and run:\n  cursor-agent login"
         case .gemini:  return "Open Terminal and run:\n  agy login"
+        case .opencode: return "Open Terminal and run:\n  opencode auth login"
         }
     }
 
@@ -272,7 +269,8 @@ func parseModelTokens(_ text: String) -> [String] {
     var seen = Set<String>()
     var result: [String] = []
     for raw in text.split(separator: "\n") {
-        let line = raw.trimmingCharacters(in: .whitespaces)
+        // Some print a name for people after a tab.
+        let line = (raw.split(separator: "\t").first ?? "").trimmingCharacters(in: .whitespaces)
         guard !line.contains(" "),
               line.range(of: "^[A-Za-z][A-Za-z0-9._:/-]{1,}$", options: .regularExpression) != nil
         else { continue }
@@ -371,16 +369,15 @@ enum AgentAccess: String, CaseIterable, Codable {
         }
     }
 
-    /// Only Claude can put a question to the app part-way through a turn. The
-    /// others decide everything at launch, so for them "Ask first" has to mean
-    /// "look but don't touch", and the setting says so.
+    /// For an agent that can't ask, "Ask first" has to mean "look but don't
+    /// touch", and the setting says so.
     func explanation(for provider: AgentProvider) -> String {
-        switch (self, provider) {
-        case (.ask, .claude):   return "Asks you in the notch before it changes or runs anything."
-        case (.ask, _):         return "Can read and answer, but not change files. \(provider.displayName) can't ask from here."
-        case (.edits, .claude): return "Edits files freely. Asks before running commands."
-        case (.edits, _):       return "Can edit files in its folder."
-        case (.full, _):        return "Runs anything without asking. Use only where that is safe."
+        switch (self, provider.asksHere) {
+        case (.ask, true):    return "Asks you in the notch before it changes or runs anything."
+        case (.ask, false):   return "Can read and answer, but not change files. \(provider.displayName) can't ask from here."
+        case (.edits, true):  return "Edits files in its folder freely. Asks before running commands."
+        case (.edits, false): return "Can edit files in its folder."
+        case (.full, _):      return "Runs anything without asking. Use only where that is safe."
         }
     }
 }
@@ -407,8 +404,11 @@ struct PermissionRequest: Identifiable {
     let detail: String
     let kind: Kind
     let input: [String: Any]
-    /// Rules the CLI offers to remember, passed back untouched.
+    /// Rules Claude offers to remember, passed back untouched.
     let suggestions: [[String: Any]]
+    /// What "Allow in this chat" would go on allowing, in a few words. Nil if
+    /// that is not on offer.
+    let chatRule: String?
 
     /// The answer in Claude's own words.
     func reply(_ decision: PermissionDecision) -> [String: Any] {
@@ -428,12 +428,13 @@ struct PermissionRequest: Identifiable {
     }
 
     init(id: String, provider: AgentProvider, tool: String, input: [String: Any],
-         suggestions: [[String: Any]] = []) {
+         suggestions: [[String: Any]] = [], chatRule: String? = nil) {
         self.id = id
         self.provider = provider
         self.tool = tool
         self.input = input
         self.suggestions = suggestions
+        self.chatRule = chatRule ?? Self.words(for: suggestions)
         detail = PetConversation.summary(of: input)
         if tool == "ExitPlanMode", let plan = input["plan"] as? String {
             kind = .plan(plan)
@@ -448,6 +449,27 @@ struct PermissionRequest: Identifiable {
         } else {
             kind = .tool
         }
+    }
+
+    /// Claude's rules look like "Bash" with "npm test:*".
+    private static func words(for suggestions: [[String: Any]]) -> String? {
+        let parts = suggestions.flatMap { one -> [String] in
+            switch one["type"] as? String {
+            case "addRules"?, "replaceRules"?:
+                return (one["rules"] as? [[String: Any]] ?? []).map { rule in
+                    let tool = rule["toolName"] as? String ?? "this tool"
+                    guard let content = rule["ruleContent"] as? String, !content.isEmpty else { return "any use of \(tool)" }
+                    return content.hasSuffix(":*") ? content.dropLast(2) + " …" : content
+                }
+            case "setMode"?:
+                return [one["mode"] as? String == "acceptEdits" ? "all changes to files" : "\(one["mode"] as? String ?? "another") mode"]
+            case "addDirectories"?:
+                return (one["directories"] as? [String] ?? []).map { "files in \(($0 as NSString).lastPathComponent)" }
+            default:
+                return []
+            }
+        }
+        return suggestions.isEmpty ? nil : parts.isEmpty ? "what Claude suggests" : parts.joined(separator: ", ")
     }
 }
 
@@ -499,7 +521,7 @@ class AgentSession {
     var onPermissionWithdrawn: ((String) -> Void)?
 
     var process: AgentProcess?
-    private var path = ""
+    private(set) var path = ""
     private var log: [String] = []
     private var isEnded = false
 
@@ -550,7 +572,14 @@ class AgentSession {
     }
 
     func parseLine(_ line: String) {}
-    func ended(_ status: Int32) {}
+
+    /// The tool has exited, though most stay for the next message.
+    func ended(_ status: Int32) {
+        isRunning = false
+        if isBusy, let lastWords { fail(lastWords) }
+        isBusy = false
+        onProcessExit?()
+    }
 
     // MARK: What a subclass uses
 

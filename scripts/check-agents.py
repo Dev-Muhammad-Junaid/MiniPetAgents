@@ -20,6 +20,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -62,6 +63,9 @@ PROVIDERS = {
         "live": {"args": ["-p", "--output-format", "stream-json", "--mode", "ask",
                           "--", "reply with exactly: OK"], "stdin": ""},
     },
+    # These two are talked to while they run, so they only have to say hello.
+    "gemini": {"binary": "agy", "speaks": ["acp"]},
+    "opencode": {"binary": "opencode", "speaks": ["acp"]},
 }
 
 FLAG_RE = re.compile(r'"(--?[a-zA-Z][a-zA-Z0-9-]*)["=]')
@@ -69,7 +73,8 @@ FLAG_RE = re.compile(r'"(--?[a-zA-Z][a-zA-Z0-9-]*)["=]')
 
 def run(cmd, stdin="", timeout=90):
     try:
-        p = subprocess.run(cmd, input=stdin, capture_output=True,
+        # Not here: OpenCode leaves a file in every repository it is started in.
+        p = subprocess.run(cmd, input=stdin, capture_output=True, cwd=tempfile.gettempdir(),
                            text=True, timeout=timeout)
         return p.returncode, (p.stdout or "") + (p.stderr or "")
     except subprocess.TimeoutExpired:
@@ -107,6 +112,12 @@ def check_contract(name, spec):
     binary = shutil.which(spec["binary"])
     if not binary:
         return [(name, "flags", "SKIP", f"{spec['binary']} not installed")]
+    if "speaks" in spec:
+        hello = {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {}}}
+        rc, text = run([binary] + spec["speaks"], stdin=json.dumps(hello) + "\n")
+        ok = re.search(r'"protocolVersion":\s*1\b', text)
+        return [(name, " ".join([spec["binary"]] + spec["speaks"]), "PASS" if ok else "FAIL",
+                 "speaks version 1 of the protocol" if ok else f"no answer to a greeting (rc={rc}): {text.strip()[:80]}")]
     flags = sorted(set(FLAG_RE.findall((SRC / spec["source"]).read_text())))
     results = []
     for path in spec["help"]:

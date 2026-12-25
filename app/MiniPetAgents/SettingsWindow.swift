@@ -208,7 +208,7 @@ private struct PetForm: View {
                 Picker("Agent", selection: $provider) {
                     Text("App default (\(AgentProvider.current.displayName))").tag(AgentProvider?.none)
                     Divider()
-                    ForEach(AgentProvider.selectableCases, id: \.self) { Text($0.displayName).tag(AgentProvider?.some($0)) }
+                    ForEach(AgentProvider.allCases, id: \.self) { Text($0.displayName).tag(AgentProvider?.some($0)) }
                 }
                 LabeledContent("Works in") {
                     HStack {
@@ -371,13 +371,13 @@ private struct AgentSettings: View {
     var body: some View {
         Form {
             Section {
-                ForEach(AgentProvider.selectableCases, id: \.self) { AgentRow(provider: $0, state: check.state($0)) }
+                ForEach(AgentProvider.allCases, id: \.self) { AgentRow(provider: $0, state: check.state($0)) }
             } footer: {
                 Text("Your pets use the command line tools already on this Mac, signed in as you. This app never sees your passwords or keys.")
             }
             Section {
                 Picker("Default agent", selection: $standard) {
-                    ForEach(AgentProvider.selectableCases, id: \.self) { Text($0.displayName).tag($0) }
+                    ForEach(AgentProvider.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
             } footer: { Text("Any pet can be given a different agent on the Pets page.") }
             Section {

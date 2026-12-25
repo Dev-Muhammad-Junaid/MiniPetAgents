@@ -42,7 +42,7 @@ enum StatusWords {
         if has("task", "agent", "delegate") { return .delegating }
         if has("todo", "plan") { return .planning }
         if has("grep", "glob", "search", "find", "list", "ls") { return .searching }
-        if has("edit", "write", "patch", "filechange", "file_change", "create", "replace") { return .editing }
+        if has("edit", "write", "patch", "filechange", "file_change", "create", "replace", "delete", "move") { return .editing }
         if has("bash", "shell", "command", "exec", "terminal", "run") { return .running }
         if has("read", "view", "open", "cat") { return .reading }
         return .thinking
