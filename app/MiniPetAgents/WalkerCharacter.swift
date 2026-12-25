@@ -221,7 +221,7 @@ class WalkerCharacter {
     weak var chatTitleLabel: NSTextField?
     /// The pet's conversation. Shared with the notch, so both show the same one.
     var conversation: PetConversation { PetConversation.of(petSlug) }
-    var session: (any AgentSession)? { conversation.session }
+    var session: AgentSession? { conversation.session }
     var escapeKeyMonitor: Any?
     /// Slash commands advertised by the provider's CLI (from its init event).
     var providerCommands: [String] { conversation.commands }

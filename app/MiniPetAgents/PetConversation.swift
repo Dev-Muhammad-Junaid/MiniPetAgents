@@ -47,7 +47,7 @@ final class PetConversation {
     static func endAll() { Array(all.keys).forEach(end) }
 
     let slug: String
-    private(set) var session: (any AgentSession)?
+    private(set) var session: AgentSession?
     private(set) var sessionId: String?
     private(set) var commands: [String] = []
 
@@ -72,7 +72,7 @@ final class PetConversation {
     private init(slug: String) { self.slug = slug }
 
     /// With a stand-in for the agent, so that the tests need no real one.
-    init(slug: String, session: any AgentSession) {
+    init(slug: String, session: AgentSession) {
         self.slug = slug
         self.session = session
         wire(session)
@@ -142,8 +142,8 @@ final class PetConversation {
     /// Finding the CLI means asking the login shell for its PATH, which takes
     /// a moment the first time. A message sent meanwhile used to be dropped
     /// without a word.
-    private func whenReady(_ session: any AgentSession, tries: Int = 100,
-                           _ action: @escaping (any AgentSession) -> Void) {
+    private func whenReady(_ session: AgentSession, tries: Int = 100,
+                           _ action: @escaping (AgentSession) -> Void) {
         if session.isRunning { return action(session) }
         guard self.session === session, status == .working else { return }
         guard tries > 0 else {
@@ -269,7 +269,7 @@ final class PetConversation {
 
     // MARK: Events from the CLI
 
-    private func wire(_ s: any AgentSession) {
+    private func wire(_ s: AgentSession) {
         // Every callback checks that it came from the current session. A
         // process that was replaced can still deliver a last line. Both sides
         // are held weakly: the session keeps these closures, so holding it

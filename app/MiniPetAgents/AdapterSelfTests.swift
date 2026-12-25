@@ -6,13 +6,14 @@ enum AdapterSelfTest {
     static func run(expect: (Bool, String) -> Void, section: (String) -> Void) {
         section("reading what the agents print")
 
-        let words = "Fixé ✓ 🎉 done", bytes = Array(words.utf8)
-        for size in 1...4 {
-            let stream = TextStream()
+        let words = ["Fixé ✓ 🎉 done", "second", "no end"], bytes = Array(words.joined(separator: "\n").utf8)
+        for size in [1, 2, 3, 4, 100] {
+            let cutter = LineCutter()
             let read = stride(from: 0, to: bytes.count, by: size)
-                .compactMap { stream.add(Data(bytes[$0..<min($0 + size, bytes.count)])) }.joined()
-            expect(read == words, "keeps every character when output arrives \(size) byte\(size == 1 ? "" : "s") at a time")
+                .flatMap { cutter.add(Data(bytes[$0..<min($0 + size, bytes.count)])) } + [cutter.finish()].compactMap { $0 }
+            expect(read == words, "keeps every line and character when output arrives \(size) byte\(size == 1 ? "" : "s") at a time")
         }
+        running(expect)
 
         let copilot = CopilotSession()
         var ends = 0, tools: [String] = [], errors: [String] = [], failures = 0
@@ -67,11 +68,66 @@ enum AdapterSelfTest {
         quickMessages(expect)
     }
 
+    /// A real program stands in for the agent.
+    private static func running(_ expect: (Bool, String) -> Void) {
+        func wait(_ seconds: TimeInterval, until done: () -> Bool = { false }) {
+            let end = Date(timeIntervalSinceNow: seconds)
+            while !done(), Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+        }
+        func shell(_ script: String, takesInput: Bool = false) -> AgentProcess {
+            AgentProcess("/bin/sh", ["-c", script], in: FileManager.default.temporaryDirectory, environment: [:], takesInput: takesInput)
+        }
+        func work() -> Double {
+            var r = rusage()
+            getrusage(RUSAGE_SELF, &r)
+            return Double(r.ru_utime.tv_sec + r.ru_stime.tv_sec) + Double(r.ru_utime.tv_usec + r.ru_stime.tv_usec) / 1_000_000
+        }
+        var lines: [String] = [], log: [String] = [], ends: [Int32] = []
+        let short = shell("echo one; echo hm >&2; printf two; exit 3")
+        short.onLine = { lines.append($0) }
+        short.onLog = { log.append($0) }
+        short.onEnd = { ends.append($0) }
+        try? short.start()
+        wait(3) { !ends.isEmpty }
+        expect(lines == ["one", "two"] && log == ["hm"] && ends == [3], "hears an agent out before saying it has ended")
+        let before = work()
+        wait(0.5)
+        expect(work() - before < 0.1, "an agent that has finished takes no more work (\(Int((work() - before) * 200)) % of a core)")
+
+        ends = []
+        let parent = shell("sleep 3 & echo started")
+        parent.onEnd = { ends.append($0) }
+        let began = Date()
+        try? parent.start()
+        wait(2.5) { !ends.isEmpty }
+        expect(ends == [0] && Date().timeIntervalSince(began) < 2, "ends with the agent, not with something it left running")
+
+        lines = []
+        let slow = shell("sleep 0.3; wc -c", takesInput: true)
+        slow.onLine = { lines.append($0.trimmingCharacters(in: .whitespaces)) }
+        try? slow.start()
+        let sent = Date()
+        slow.write(["long": String(repeating: "x", count: 3_000_000)])
+        expect(Date().timeIntervalSince(sent) < 0.2, "a long message does not keep the app waiting")
+        slow.closeInput()
+        wait(3) { !lines.isEmpty }
+        expect(lines == ["3000012"], "and arrives whole")
+
+        ends = []
+        let stopped = shell("echo a; sleep 5; echo b")
+        stopped.onEnd = { ends.append($0) }
+        try? stopped.start()
+        wait(0.1)
+        stopped.stop()
+        wait(0.3)
+        expect(ends.isEmpty, "nothing more is heard from an agent that was stopped")
+    }
+
     /// Finding and starting an agent takes a moment. Until then it is not busy
     /// yet, though a message is already on its way to it.
     private static func quickMessages(_ expect: (Bool, String) -> Void) {
         ActivityStore.shared.isolated {
-            let agent = SlowAgent(), pet = PetConversation(slug: "self-test", session: agent)
+            let agent = SlowAgent(.claude), pet = PetConversation(slug: "self-test", session: agent)
             var refused = 0, failed = 0
             pet.observe(agent) { event in
                 switch event {
@@ -109,21 +165,12 @@ enum AdapterSelfTest {
 
 /// Answers like the real ones do, but takes its time to start.
 private final class SlowAgent: AgentSession {
-    var isRunning = false, isBusy = false
     var heard: [String] = []
-    var history: [AgentMessage] = []
-    var workingDirectory: URL?, model: String?, access = AgentAccess.ask
-    var onText: ((String) -> Void)?, onError: ((String) -> Void)?
-    var onToolUse: ((String, [String: Any]) -> Void)?, onToolResult: ((String, Bool) -> Void)?
-    var onSessionReady: (() -> Void)?, onTurnComplete: (() -> Void)?, onProcessExit: (() -> Void)?
-    var onUsage: ((TurnUsage) -> Void)?, onProviderCommands: (([String]) -> Void)?
 
-    func start() {}
-    func send(message: String) {
+    override func start() {}
+    override func send(message: String, attachments: [ChatAttachment] = []) {
         guard !isBusy else { onError?("Still working"); return }
         isBusy = true
         heard.append(message)
     }
-    func interrupt() { isBusy = false }
-    func terminate() { isRunning = false; isBusy = false }
 }

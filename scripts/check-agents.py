@@ -25,20 +25,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "app" / "MiniPetAgents"
 
-# Every distinct argv shape the app builds, per provider. `help` is the
-# subcommand path whose --help must list the flags in `flags`.
+# How the app starts each tool. The flags themselves are read from the Swift
+# source, so this list can't fall behind. `help` holds every subcommand path the
+# flags are used with.
 PROVIDERS = {
     "claude": {
         "binary": "claude",
         "source": "ClaudeSession.swift",
-        "variants": [
-            {"name": "turn", "help": [], "flags": [
-                "-p", "--output-format", "--input-format", "--verbose",
-                "--dangerously-skip-permissions", "--model"]},
-        ],
+        "help": [[]],
         "live": {
             "args": ["-p", "--output-format", "stream-json", "--input-format",
-                     "stream-json", "--verbose", "--dangerously-skip-permissions"],
+                     "stream-json", "--verbose"],
             "stdin": json.dumps({"type": "user", "message": {"role": "user",
                      "content": [{"type": "text", "text": "reply with exactly: OK"}]}}) + "\n",
         },
@@ -46,50 +43,28 @@ PROVIDERS = {
     "codex": {
         "binary": "codex",
         "source": "CodexSession.swift",
-        "variants": [
-            {"name": "first turn", "help": ["exec"], "flags": [
-                "--json", "--skip-git-repo-check", "-c", "--model"]},
-            {"name": "resume", "help": ["exec", "resume"], "flags": [
-                "--json", "--skip-git-repo-check", "-c", "--model"]},
-        ],
+        "help": [["exec"], ["exec", "resume"]],
         "live": {"args": ["exec", "--json", "--skip-git-repo-check",
-                          "-c", 'sandbox_mode="workspace-write"',
+                          "-c", 'sandbox_mode="read-only"', "--",
                           "reply with exactly: OK"], "stdin": ""},
     },
     "copilot": {
         "binary": "copilot",
         "source": "CopilotSession.swift",
-        "variants": [
-            {"name": "turn", "help": [], "flags": [
-                "-p", "--continue", "--output-format", "-s", "--allow-all", "--model"]},
-        ],
+        "help": [[]],
         "live": {"args": ["-p", "reply with exactly: OK",
-                          "--output-format", "json", "--allow-all"], "stdin": ""},
+                          "--output-format", "json"], "stdin": ""},
     },
     "cursor": {
         "binary": "cursor-agent",
         "source": "CursorSession.swift",
-        "variants": [
-            {"name": "turn", "help": [], "flags": [
-                "-p", "--output-format", "--force", "--resume", "--model"]},
-            {"name": "model list", "help": [], "flags": ["--list-models"]},
-        ],
-        "live": {"args": ["-p", "--output-format", "stream-json", "--force",
-                          "reply with exactly: OK"], "stdin": ""},
-    },
-    # Implemented but hidden in the UI (see AgentProvider.selectableCases).
-    "gemini": {
-        "binary": "agy",
-        "source": "GeminiSession.swift",
-        "variants": [
-            {"name": "turn", "help": [], "flags": ["-p", "--conversation", "--model"]},
-        ],
-        "live": None,
-        "optional": True,
+        "help": [[]],
+        "live": {"args": ["-p", "--output-format", "stream-json", "--mode", "ask",
+                          "--", "reply with exactly: OK"], "stdin": ""},
     },
 }
 
-FLAG_RE = re.compile(r'"(--?[a-zA-Z][a-zA-Z0-9-]*)"')
+FLAG_RE = re.compile(r'"(--?[a-zA-Z][a-zA-Z0-9-]*)["=]')
 
 
 def run(cmd, stdin="", timeout=90):
@@ -127,44 +102,23 @@ def looks_like_auth(text):
     return any(k in low for k in GENERIC_AUTH)
 
 
-def declared_flags(source_file):
-    """Flags actually present in the session's Swift source."""
-    text = (SRC / source_file).read_text()
-    # Only the argv-building region: from the first `var args` to `proc.arguments`.
-    m = re.search(r"var args[\s\S]*?proc\.arguments = args", text)
-    region = m.group(0) if m else text
-    return {f for f in FLAG_RE.findall(region)}
-
-
 def check_contract(name, spec):
-    """Every flag the app passes must appear in --help for that subcommand path."""
-    results = []
+    """Every flag the app passes must appear in --help for each path it is used on."""
     binary = shutil.which(spec["binary"])
     if not binary:
-        return [(name, "binary", "SKIP", f"{spec['binary']} not installed")]
-
-    # Drift guard: a flag added in Swift but not listed here means this test
-    # has gone stale and is no longer covering the real invocation.
-    listed = {f for v in spec["variants"] for f in v["flags"]}
-    actual = declared_flags(spec["source"])
-    undeclared = actual - listed
-    if undeclared:
-        results.append((name, "drift", "FAIL",
-                        f"{spec['source']} passes {sorted(undeclared)} — not covered by this test"))
-
-    for v in spec["variants"]:
-        rc, help_text = run([binary] + v["help"] + ["--help"])
-        if rc not in (0, 1) or not help_text.strip():
-            results.append((name, v["name"], "FAIL",
-                            f"`{' '.join([spec['binary']] + v['help'])} --help` failed (rc={rc})"))
-            continue
-        missing = [f for f in v["flags"] if not re.search(rf"(?<![\w-]){re.escape(f)}(?![\w-])", help_text)]
-        if missing:
-            results.append((name, v["name"], "FAIL",
-                            f"CLI no longer accepts {missing} on `{' '.join([spec['binary']] + v['help']) or spec['binary']}`"))
+        return [(name, "flags", "SKIP", f"{spec['binary']} not installed")]
+    flags = sorted(set(FLAG_RE.findall((SRC / spec["source"]).read_text())))
+    results = []
+    for path in spec["help"]:
+        command = " ".join([spec["binary"]] + path)
+        rc, text = run([binary] + path + ["--help"])
+        missing = [f for f in flags if not re.search(rf"(?<![\w-]){re.escape(f)}(?![\w-])", text)]
+        if rc not in (0, 1) or not text.strip():
+            results.append((name, command, "FAIL", f"--help failed (rc={rc})"))
+        elif missing:
+            results.append((name, command, "FAIL", f"no longer accepts {missing}"))
         else:
-            results.append((name, v["name"], "PASS",
-                            f"{len(v['flags'])} flags accepted"))
+            results.append((name, command, "PASS", f"{len(flags)} flags accepted"))
     return results
 
 
@@ -217,8 +171,7 @@ def main():
         label = f"{provider} / {check}"
         mark = {"PASS": "ok  ", "FAIL": "FAIL", "SKIP": "skip", "AUTH": "auth"}[status]
         print(f"  {mark}  {label:<{width}} {detail}")
-        if status == "FAIL" and not PROVIDERS[provider].get("optional"):
-            failed = True
+        failed = failed or status == "FAIL"
     print()
 
     if failed:

@@ -119,18 +119,7 @@ enum AgentSelfTest {
         }
     }
 
-    /// Synchronous PATH lookup. ShellEnvironment.findBinary is async and the
-    /// run loop isn't turning yet at this point, so resolve it directly.
-    fileprivate static func installedBinary(for provider: AgentProvider) -> String? {
-        let path = ShellEnvironment.processEnvironment()["PATH"] ?? ""
-        let dirs = path.split(separator: ":").map(String.init)
-        for name in provider.binaryCandidates {
-            for dir in dirs where FileManager.default.isExecutableFile(atPath: "\(dir)/\(name)") {
-                return "\(dir)/\(name)"
-            }
-        }
-        return nil
-    }
+    fileprivate static func installedBinary(for provider: AgentProvider) -> String? { ShellEnvironment.find(provider.binaryCandidates) }
 
     private static func oneLine(_ s: String) -> String {
         let flat = s.split(whereSeparator: \.isNewline).joined(separator: " ")

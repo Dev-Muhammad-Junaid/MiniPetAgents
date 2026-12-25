@@ -3,7 +3,7 @@ import AppKit
 
 struct ChatAttachment {
     enum Kind {
-        case image(NSImage, Data, String)   // thumbnail, png data, media type
+        case image(NSImage, Data)           // thumbnail, png data
         case text(String)                   // plain-text file content
     }
     let filename: String
@@ -13,7 +13,7 @@ struct ChatAttachment {
 
     var thumbnail: NSImage? {
         switch kind {
-        case .image(let img, _, _): return img
+        case .image(let img, _): return img
         case .text: return NSImage(systemSymbolName: "doc.text.fill", accessibilityDescription: nil)
         }
     }
@@ -29,8 +29,7 @@ struct ChatAttachment {
                   let rep   = NSBitmapImageRep(data: tiff),
                   let png   = rep.representation(using: .png, properties: [:])
             else { return nil }
-            let mediaType = (ext == "png") ? "image/png" : "image/jpeg"
-            return ChatAttachment(filename: name, kind: .image(image, png, mediaType))
+            return ChatAttachment(filename: name, kind: .image(image, png))
         } else {
             guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
             return ChatAttachment(filename: name, kind: .text(text))

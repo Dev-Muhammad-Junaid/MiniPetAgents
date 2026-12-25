@@ -36,50 +36,26 @@ class ShellEnvironment {
         return found.isEmpty ? nil : found
     }
 
-    /// Find a binary by name using the shell PATH + fallback locations.
-    static func findBinary(name: String, fallbackPaths: [String], completion: @escaping (String?) -> Void) {
-        resolve { env in
-            // Check shell PATH first
-            if let shellPath = env?["PATH"] {
-                for dir in shellPath.components(separatedBy: ":") {
-                    let candidate = "\(dir)/\(name)"
-                    if FileManager.default.isExecutableFile(atPath: candidate) {
-                        completion(candidate)
-                        return
-                    }
-                }
-            }
-
-            // Fallback locations
-            for fallback in fallbackPaths {
-                if FileManager.default.isExecutableFile(atPath: fallback) {
-                    completion(fallback)
-                    return
-                }
-            }
-
-            completion(nil)
+    /// Where a command line tool is, or nil. Looks wherever the user's own shell
+    /// would, and in the usual places. Call it after `resolve`.
+    static func find(_ names: [String]) -> String? {
+        let folders = (processEnvironment()["PATH"] ?? "").split(separator: ":")
+        for name in names {
+            for folder in folders where FileManager.default.isExecutableFile(atPath: "\(folder)/\(name)") { return "\(folder)/\(name)" }
         }
+        return nil
     }
 
-    /// Build a process environment dict with essential PATH entries included.
-    static func processEnvironment(extraPaths: [String] = []) -> [String: String] {
+    /// The user's own environment, with the usual places for tools at the end of
+    /// the path, so that their order counts first.
+    static func processEnvironment() -> [String: String] {
         var env = cachedEnvironment ?? ProcessInfo.processInfo.environment
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let essentialPaths = [
-            "\(home)/.local/bin",
-            "\(home)/.local/share/claude/versions",
-            "/usr/local/bin",
-            "/opt/homebrew/bin"
-        ] + extraPaths
-        let currentPath = env["PATH"] ?? "/usr/bin:/bin"
-        let missingPaths = essentialPaths.filter { !currentPath.contains($0) }
-        if !missingPaths.isEmpty {
-            env["PATH"] = (missingPaths + [currentPath]).joined(separator: ":")
-        }
+        var path = (env["PATH"] ?? "/usr/bin:/bin").split(separator: ":").map(String.init)
+        let usual = [".local/bin", ".npm-global/bin", ".opencode/bin"].map { NSHomeDirectory() + "/" + $0 } + ["/opt/homebrew/bin", "/usr/local/bin"]
+        path += usual.filter { !path.contains($0) }
+        env["PATH"] = path.joined(separator: ":")
         env["TERM"] = "dumb"
         env["MINIPETAGENTS"] = "1"  // Tells the Claude Code plugin to stay quiet.
         return env
     }
-
 }

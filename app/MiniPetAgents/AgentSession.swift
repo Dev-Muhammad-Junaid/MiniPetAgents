@@ -121,7 +121,7 @@ enum AgentProvider: String, CaseIterable, Codable {
         }
     }
 
-    func createSession() -> any AgentSession {
+    func createSession() -> AgentSession {
         switch self {
         case .claude:  return ClaudeSession()
         case .codex:   return CodexSession()
@@ -196,19 +196,14 @@ let authFailureMarkers: [String] = [
     "missing api key",
 ]
 
-/// stderr lines that are chatter, not failures.
-///
-/// These CLIs use stderr as a progress channel. Codex announces "Reading
-/// additional input from stdin..." on every single run; treating that as an
-/// error put the pet in the failed pose for a turn that was working perfectly.
-/// Anything not matched here is still surfaced.
+/// Log lines that explain nothing. Codex writes "Reading additional input from
+/// stdin..." on every single run.
 let benignStderrMarkers: [String] = [
     "reading additional input from stdin",
     "reading prompt from stdin",
 ]
 
-/// Drop the chatter and return what's left, or nil when the whole chunk was
-/// noise and nothing should be reported to the user.
+/// The log without its chatter, or nil when nothing else is in it.
 func meaningfulStderr(_ text: String) -> String? {
     let kept = text
         .split(whereSeparator: \.isNewline)
@@ -465,72 +460,170 @@ enum PermissionDecision {
     case answer([String: String])
 }
 
-// MARK: - Session Protocol
+// MARK: - Session
 
-protocol AgentSession: AnyObject {
-    var isRunning: Bool { get }
-    var isBusy: Bool { get }
-    var history: [AgentMessage] { get set }
-    /// Directory the CLI runs in. nil = the user's home directory. Set before
-    /// `start()`; the CLI's cwd is fixed at launch, so changing it later
-    /// requires restarting the session.
-    var workingDirectory: URL? { get set }
-    /// Model passed to the CLI via --model. nil = the provider's default.
-    var model: String? { get set }
-    /// Set before `start()`, like the folder and the model.
-    var access: AgentAccess { get set }
+/// One conversation with an agent, through its command line tool. What all of
+/// them share is here: finding the tool, running it, and telling the pet how it
+/// goes. A subclass knows what its own tool wants to hear and what it says.
+class AgentSession {
+    let provider: AgentProvider
+    init(_ provider: AgentProvider) { self.provider = provider }
 
-    var onText: ((String) -> Void)? { get set }
-    var onError: ((String) -> Void)? { get set }
-    var onToolUse: ((String, [String: Any]) -> Void)? { get set }
-    var onToolResult: ((String, Bool) -> Void)? { get set }
-    var onSessionReady: (() -> Void)? { get set }
-    var onTurnComplete: (() -> Void)? { get set }
-    var onProcessExit: (() -> Void)? { get set }
-    /// Per-turn usage line (tokens / cost) when the provider reports it.
-    var onUsage: ((TurnUsage) -> Void)? { get set }
-    /// Slash commands the provider advertises (e.g. from Claude's init event).
-    var onProviderCommands: (([String]) -> Void)? { get set }
+    // The tool takes these when it starts, so set them before `start()`.
+    /// Where it works. Nil is the user's home folder.
+    var workingDirectory: URL?
+    /// Nil is the agent's own choice.
+    var model: String?
+    var access: AgentAccess = .ask
 
-    /// The agent is waiting for an answer. Only Claude can do this today.
-    var onPermission: ((PermissionRequest) -> Void)? { get set }
-    /// The agent stopped waiting, so the question should disappear.
-    var onPermissionWithdrawn: ((String) -> Void)? { get set }
-    func answer(_ request: PermissionRequest, _ decision: PermissionDecision)
+    var history: [AgentMessage] = []
+    /// It can be sent a message.
+    var isRunning = false
+    /// It is working on one.
+    var isBusy = false
 
-    func start()
-    func send(message: String)
-    func send(message: String, attachments: [ChatAttachment])
-    /// Cancel the in-flight turn (if any) without discarding the conversation.
-    /// One-shot providers keep their resume id; the persistent Claude session
-    /// restarts its process (its in-CLI context resets).
-    func interrupt()
-    func terminate()
-    /// Best-effort list of selectable models. Default: none (use Custom entry).
-    func listModels(completion: @escaping ([String]) -> Void)
-}
+    var onText: ((String) -> Void)?
+    var onError: ((String) -> Void)?
+    var onToolUse: ((String, [String: Any]) -> Void)?
+    var onToolResult: ((String, Bool) -> Void)?
+    var onSessionReady: (() -> Void)?
+    var onTurnComplete: (() -> Void)?
+    var onProcessExit: (() -> Void)?
+    /// What the turn used, if the agent says so.
+    var onUsage: ((TurnUsage) -> Void)?
+    /// The slash commands the agent knows.
+    var onProviderCommands: (([String]) -> Void)?
+    /// The agent waits for an answer.
+    var onPermission: ((PermissionRequest) -> Void)?
+    /// It stopped waiting, so the question should disappear.
+    var onPermissionWithdrawn: ((String) -> Void)?
 
-extension AgentSession {
-    var onPermission: ((PermissionRequest) -> Void)? { get { nil } set {} }
-    var onPermissionWithdrawn: ((String) -> Void)? { get { nil } set {} }
+    var process: AgentProcess?
+    private var path = ""
+    private var log: [String] = []
+    private var isEnded = false
+
+    var folder: URL { workingDirectory ?? FileManager.default.homeDirectoryForCurrentUser }
+
+    // MARK: What the pet asks of it
+
+    func start() {
+        ShellEnvironment.resolve { [weak self] _ in
+            guard let self, !self.isEnded else { return }
+            guard let path = ShellEnvironment.find(self.provider.binaryCandidates) else {
+                return self.fail("\(self.provider.displayName) was not found on this Mac.\n\n\(self.provider.installInstructions)")
+            }
+            self.path = path
+            self.found()
+        }
+    }
+
+    func send(message: String, attachments: [ChatAttachment] = []) {}
+
+    /// Stop the turn, and keep the conversation.
+    func interrupt() {
+        guard isBusy else { return }
+        isBusy = false
+        process?.stop()
+        process = nil
+    }
+
+    func terminate() {
+        isEnded = true
+        isRunning = false
+        isBusy = false
+        process?.stop()
+        process = nil
+    }
+
     func answer(_ request: PermissionRequest, _ decision: PermissionDecision) {}
 
+    /// The models to choose from, as far as the agent can say.
     func listModels(completion: @escaping ([String]) -> Void) { completion([]) }
+
+    // MARK: What a subclass fills in
+
+    /// The tool was found.
+    func found() {
+        isRunning = true
+        onSessionReady?()
+    }
+
+    func parseLine(_ line: String) {}
+    func ended(_ status: Int32) {}
+
+    // MARK: What a subclass uses
+
+    /// Starts the tool. If it won't start, the pet says why.
+    @discardableResult
+    func launch(_ arguments: [String], environment: [String: String] = [:], takesInput: Bool = false) -> Bool {
+        let new = AgentProcess(path, arguments, in: folder, environment: ShellEnvironment.processEnvironment().merging(environment) { $1 },
+                               takesInput: takesInput)
+        process?.forget()
+        log = []
+        new.onLine = { [weak self] in self?.parseLine($0) }
+        new.onLog = { [weak self] line in
+            self?.log.append(String(line.prefix(300)))
+            if let extra = self?.log.count, extra > 8 { self?.log.removeFirst() }
+        }
+        new.onEnd = { [weak self] status in
+            self?.process = nil
+            self?.ended(status)
+        }
+        do { try new.start() } catch {
+            isBusy = false
+            let isGone = !FileManager.default.fileExists(atPath: folder.path)
+            fail(isGone ? "The folder \(folder.path) is gone. Give this pet another one in Settings."
+                        : "\(provider.displayName) could not be started: \(error.localizedDescription)")
+            return false
+        }
+        process = new
+        return true
+    }
+
+    /// What it logged last, in case it ended without saying why.
+    var lastWords: String? { meaningfulStderr(log.joined(separator: "\n")) }
+
+    /// It went wrong. Only for what the agent calls a failure: a reply that
+    /// merely mentions signing in is not a sign-in problem.
+    func fail(_ text: String) {
+        let text = looksLikeAuthFailure(text) ? provider.notSignedInMessage : text
+        history.append(AgentMessage(role: .error, text: text))
+        onError?(text)
+    }
+
+    func finish() {
+        guard isBusy else { return }
+        isBusy = false
+        onTurnComplete?()
+    }
 }
 
-// MARK: - Default attachment handling
+/// An agent whose tool answers one message and then exits.
+class OneShotSession: AgentSession {
+    func arguments(for message: String) -> [String] { [message] }
 
-extension AgentSession {
-    /// Non-Claude sessions: prepend text file contents into the message; note images by filename.
-    func send(message: String, attachments: [ChatAttachment]) {
-        guard !attachments.isEmpty else { send(message: message); return }
-        var prefix = ""
-        for att in attachments {
-            switch att.kind {
-            case .text(let content): prefix += "[\(att.filename)]\n\(content)\n\n"
-            case .image:             prefix += "[Image: \(att.filename)]\n"
-            }
+    /// These only take words, so a text file goes along in full, and a picture
+    /// by its name.
+    override func send(message: String, attachments: [ChatAttachment] = []) {
+        guard isRunning, !isBusy else { return }
+        isBusy = true
+        history.append(AgentMessage(role: .user, text: message))
+        let files = attachments.map { file -> String in
+            if case .text(let content) = file.kind { return "[\(file.filename)]\n\(content)\n\n" }
+            return "[Image: \(file.filename)]\n"
         }
-        send(message: prefix + message)
+        launch(arguments(for: files.joined() + message))
+    }
+
+    /// The tool warns about all sorts of things in its log, so that only counts
+    /// when there was no answer.
+    override func ended(_ status: Int32) {
+        guard isBusy else { return }
+        let last = history.last?.role
+        if last != .error, status != 0 || last == .user {
+            fail(lastWords ?? "\(provider.displayName) stopped without an answer.")
+        }
+        finish()
     }
 }

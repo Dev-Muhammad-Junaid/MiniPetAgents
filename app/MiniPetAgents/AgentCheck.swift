@@ -71,15 +71,9 @@ final class AgentCheck {
 
     @MainActor
     static func find(_ provider: AgentProvider) async -> String? {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        for name in provider.binaryCandidates {
-            let places = ["\(home)/.local/bin/\(name)", "/opt/homebrew/bin/\(name)", "/usr/local/bin/\(name)"]
-            let found = await withCheckedContinuation { c in
-                ShellEnvironment.findBinary(name: name, fallbackPaths: places) { c.resume(returning: $0) }
-            }
-            if let found { return found }
+        await withCheckedContinuation { c in
+            ShellEnvironment.resolve { _ in c.resume(returning: ShellEnvironment.find(provider.binaryCandidates)) }
         }
-        return nil
     }
 
     /// The first thing that looks like a version: "2.1.355 (Claude Code)",
