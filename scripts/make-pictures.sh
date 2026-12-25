@@ -27,6 +27,10 @@ for act in "123457":
     picks = [min(shots, key=lambda s: abs(s[0] - t))[1] for t in range(shots[0][0], shots[-1][0] + 1, 40)]
     for x in picks + [shots[-1][1]] * (9 if act == "1" else 16):
         os.link(f"{film}/{x}", f"{out}/{n:04d}.png"); n += 1
+# The window has room for the longest question, which isn't in these.
+boxes = subprocess.run(["magick", "identify", "-format", "%@\\n"] + [f"{out}/{i:04d}.png" for i in range(n)], check=True, capture_output=True, text=True).stdout.split()
+low = max(int(b.split("x")[1].split("+")[0]) + int(b.split("+")[2]) for b in boxes) + 24
+subprocess.run(["magick", "mogrify", "-crop", f"x{low}+0+0", "+repage"] + [f"{out}/{i:04d}.png" for i in range(n)], check=True)
 subprocess.run(["gifski", "--fps", "25", "--width", "808", "--quality", "82", "-q", "-o", "docs/notch.gif"]
                + [f"{out}/{i:04d}.png" for i in range(n)], check=True)
 PY
