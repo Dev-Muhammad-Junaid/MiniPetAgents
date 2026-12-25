@@ -298,8 +298,7 @@ struct PetsView: View {
                             .lineLimit(1).truncationMode(.middle).frame(maxWidth: 320)
                         Capsule(style: .circular).fill(pet.status.color).frame(width: NotchTheme.heroRing, height: 3).padding(.top, 3)
                     }
-                    // Changes the moment the next pet is nearer, like a picker.
-                    .transaction { $0.animation = nil }
+                    .followsRow(of: model)
                     .accessibilityHidden(true)
                 }
             }
@@ -317,8 +316,10 @@ struct PetsView: View {
                         PetDetail(model: model, pet: pet)
                     }
                 }
+                .followsRow(of: model)
                 .frame(height: model.detailHeight)
                 .notchCard()
+                .clipShape(RoundedRectangle(cornerRadius: NotchTheme.cardRadius, style: .continuous))
                 .transition(.opacity.combined(with: .offset(y: -10)))
             } else if let greeting = model.greeting {
                 GreetingCard(model: model, greeting: greeting)
@@ -409,6 +410,27 @@ struct CarouselView: View {
         let i = min(Int(d), stops.count - 2)
         let t = CGFloat(min(d - Double(i), 1))
         return stops[i] + (stops[i + 1] - stops[i]) * t
+    }
+}
+
+extension View {
+    /// For whatever belongs to the pet in front: its name, its card, its chat.
+    /// It travels with the row and has faded out by the time the next pet is
+    /// nearer, so the words of two pets are never on top of each other.
+    func followsRow(of model: NotchModel) -> some View { modifier(FollowsRow(model: model)) }
+}
+
+private struct FollowsRow: ViewModifier {
+    let model: NotchModel
+
+    func body(content: Content) -> some View {
+        let position = model.carousel.position, away = position.rounded() - position
+        content
+            .id(model.front?.id)
+            .transition(.identity)
+            .offset(x: CarouselView.travel(away))
+            .opacity(max(0, 1 - abs(away) * 2.2))
+            .transaction(value: position) { $0.animation = nil }
     }
 }
 

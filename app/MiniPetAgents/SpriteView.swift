@@ -73,7 +73,9 @@ final class SpriteLayerView: NSView {
         shown = (slug, state, playing)
         if let strip = SpriteCache.shared.strip(slug: slug, state: state) { return play(strip, playing) }
         // Whatever the pet was doing stays on screen until the new row is
-        // ready, so it never blinks out between two actions.
+        // ready, so it never blinks out between two actions. One that has only
+        // just appeared rests until then.
+        if sprite.contents == nil, let rest = SpriteCache.shared.strip(slug: slug, state: .idle) { play(rest, playing) }
         SpriteCache.shared.request(slug: slug, state: state) { [weak self] in
             guard let self, let shown = self.shown, shown == (slug, state, playing),
                   let strip = SpriteCache.shared.strip(slug: slug, state: state) else { return }
@@ -131,8 +133,7 @@ final class SpriteCache {
         guard waiting[k]?.count == 1 else { return }
         queue.async { [weak self] in
             // A pack may leave a row out. Idle is the one every pack has.
-            let rows = PetPack.rows([state, .idle], from: folder)
-            let found = rows[state] ?? rows[.idle]
+            let found = PetPack.rows([state], from: folder)[state] ?? PetPack.rows([.idle], from: folder)[.idle]
             DispatchQueue.main.async {
                 guard let self else { return }
                 if let found {

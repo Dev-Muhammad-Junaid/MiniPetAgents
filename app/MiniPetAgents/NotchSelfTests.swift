@@ -83,6 +83,17 @@ enum NotchSelfTest {
         c.setCount(0)
         c.step(by: 1); c.finish()
         expect(c.selection == 0, "no pets does not crash")
+
+        let model = NotchModel(geometry: NotchSnapshots.notched)
+        func pet(_ id: String) -> NotchModel.Pet {
+            .init(id: id, name: id, provider: .claude, folder: "~", status: .idle, word: "", shortWord: "", caption: "", steps: [])
+        }
+        model.setPets(["a", "b", "c"].map(pet), front: "a")
+        var heard: [(pet: String?, at: Double)] = []
+        model.actions.frontChanged = { heard.append((model.front?.id, model.carousel.position)) }
+        model.step(1)
+        for _ in 0..<240 where model.carousel.isMoving { model.move { $0.advance(1.0 / 120) } }
+        expect(heard.count == 1 && heard[0].pet == "b" && heard[0].at < 0.75, "the chat is told once, as soon as the next pet is nearer")
     }
 
     /// The real window, beyond the edge of the display and without the keyboard.
@@ -176,6 +187,12 @@ enum NotchSelfTest {
             expect((Array(rows.values) + Array(usual.values)).allSatisfy { row in !row.frames.contains(where: isCutOff) }, "\(slug) is never cut off at the edge of the picture")
             expect(rows.values.allSatisfy { (60 / $0.fps).truncatingRemainder(dividingBy: 1) == 0 }, "\(slug) shows every frame for the same time")
         }
+        guard let pip = Welcome.folder(of: "pip") else { return }
+        func quickest(_ work: () -> Void) -> Double {
+            (0..<3).map { _ in let began = CACurrentMediaTime(); work(); return CACurrentMediaTime() - began }.min() ?? 0
+        }
+        let once = quickest { _ = PetPack.loadImage(at: pip.appendingPathComponent("smooth/idle.webp")) }
+        expect(quickest { _ = PetPack.rows([.idle], from: pip) } < once * 6, "a movement is decoded once, not again for each of its frames")
     }
 
     /// Whether anything is drawn on the outermost pixels, which means that the

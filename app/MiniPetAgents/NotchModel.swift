@@ -129,6 +129,8 @@ final class NotchModel {
         /// The panel may need a new height, or the front pet changed.
         var layoutChanged: () -> Void = {}
         var carouselMoved: () -> Void = {}
+        /// Another pet is now the nearest one.
+        var frontChanged: () -> Void = {}
         var callHome: () -> Void = {}
         var petSettings: (String) -> Void = { _ in }
         var agentSettings: () -> Void = {}
@@ -268,6 +270,7 @@ final class NotchModel {
         // The next pet's card may be another height, and the shelf grows or
         // shrinks to fit it. The pets themselves are already moving.
         withAnimation(stage == .expanded ? NotchMotion.morph : nil) { selection = carousel.selection }
+        actions.frontChanged()
     }
 
     /// Replace the roster, keeping the same pet in front if it is still here.

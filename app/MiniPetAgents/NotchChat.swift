@@ -22,8 +22,11 @@ struct ChatView: View {
             if let pet = model.front {
                 header(pet)
                 Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1).padding(.horizontal, 16)
-                if let elsewhere = pet.elsewhere { visiting(pet, elsewhere) }
-                else if model.lines.isEmpty { greeting(pet) } else { transcript(pet) }
+                Group {
+                    if let elsewhere = pet.elsewhere { visiting(pet, elsewhere) }
+                    else if model.lines.isEmpty { greeting(pet) } else { transcript(pet) }
+                }
+                .followsRow(of: model)
                 if let ask = model.frontAsk {
                     AskCard(model: model, pet: pet, ask: ask).id(ask.id)
                         .frame(height: min(model.detailHeight, 190)).padding(.horizontal, 12).padding(.bottom, 12)
@@ -34,22 +37,26 @@ struct ChatView: View {
         }
         .frame(height: 360)
         .notchCard()
+        .clipShape(RoundedRectangle(cornerRadius: NotchTheme.cardRadius, style: .continuous))
         .onAppear { isTyping = true }
         .onChange(of: model.front?.id) { isTyping = true }
     }
 
     private func header(_ pet: NotchModel.Pet) -> some View {
         HStack(spacing: 12) {
-            SpriteView(slug: pet.sprite, state: pet.status.sprite).frame(width: 32, height: 32)
-                .opacity(model.flight == nil ? 1 : 0)
-                .overlay(alignment: .bottomTrailing) {
-                    Sigil(provider: pet.provider, tint: pet.status.color, size: 15).offset(x: 4, y: 3)
+            HStack(spacing: 12) {
+                SpriteView(slug: pet.sprite, state: pet.status.sprite).frame(width: 32, height: 32)
+                    .opacity(model.flight == nil ? 1 : 0)
+                    .overlay(alignment: .bottomTrailing) {
+                        Sigil(provider: pet.provider, tint: pet.status.color, size: 15).offset(x: 4, y: 3)
+                    }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(pet.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(NotchTheme.ink)
+                    Text(pet.status == .working ? pet.caption : "\(pet.provider.displayName) · \(pet.folder)")
+                        .font(.system(size: 11)).foregroundStyle(NotchTheme.muted).lineLimit(1).truncationMode(.middle)
                 }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(pet.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(NotchTheme.ink)
-                Text(pet.status == .working ? pet.caption : "\(pet.provider.displayName) · \(pet.folder)")
-                    .font(.system(size: 11)).foregroundStyle(NotchTheme.muted).lineLimit(1).truncationMode(.middle)
             }
+            .followsRow(of: model)
             Spacer()
             if model.pets.count > 1 {
                 IconButton(symbol: "chevron.left", label: "Previous pet", size: 28) { model.step(-1) }

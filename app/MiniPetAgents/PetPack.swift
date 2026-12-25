@@ -156,10 +156,7 @@ struct PetPack {
                 let row = i / cols, col = i % cols
                 guard row < rows,
                       let cell = picture.cropping(to: CGRect(x: col * w, y: row * h, width: w, height: h)),
-                      let canvas = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-                                             space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                             bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
-                                                | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+                      let canvas = canvas(w, h) else { return nil }
                 canvas.draw(cell, in: CGRect(x: 0, y: 0, width: w, height: h))
                 return canvas.makeImage()
             }
@@ -175,42 +172,22 @@ struct PetPack {
             .first { FileManager.default.fileExists(atPath: $0.path) }
     }
 
-    /// macOS Sonoma has built-in WebP via ImageIO, but WebP decode is
-    /// noticeably slower than PNG. We cache the decoded sheet as
-    /// `spritesheet.cached.png` next to the source and reuse it on
-    /// subsequent launches when the source hasn't changed.
-    private static func loadImage(at url: URL) -> CGImage? {
-        let isWebP = url.pathExtension.lowercased() == "webp"
-        let cacheURL = url.deletingPathExtension().appendingPathExtension("cached.png")
-        let fm = FileManager.default
+    static func loadImage(at url: URL) -> CGImage? { decodeImageIO(at: url) ?? decodeViaNSImage(at: url) }
 
-        // Try cache first.
-        if isWebP, fm.fileExists(atPath: cacheURL.path) {
-            let srcDate = (try? fm.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
-            let cacheDate = (try? fm.attributesOfItem(atPath: cacheURL.path))?[.modificationDate] as? Date
-            if let s = srcDate, let c = cacheDate, c >= s,
-               let cached = decodeImageIO(at: cacheURL) {
-                return cached
-            }
-        }
-
-        guard let img = decodeImageIO(at: url) ?? decodeViaNSImage(at: url) else { return nil }
-
-        // Persist a PNG cache for next launch (fire-and-forget; the user
-        // already has the decoded image in hand for this run).
-        if isWebP {
-            DispatchQueue.global(qos: .utility).async { writePNG(img, to: cacheURL) }
-        }
-        return img
+    /// Decodes a picture once, into memory of our own. ImageIO's option to keep
+    /// the result does not hold for a WebP: each frame cut from it decoded the
+    /// whole picture again, which took half a second for one movement.
+    private static func decodeImageIO(at url: URL) -> CGImage? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let img = CGImageSourceCreateImageAtIndex(src, 0, nil),
+              let canvas = canvas(img.width, img.height) else { return nil }
+        canvas.draw(img, in: CGRect(x: 0, y: 0, width: img.width, height: img.height))
+        return canvas.makeImage()
     }
 
-    private static func decodeImageIO(at url: URL) -> CGImage? {
-        // Decode now and keep the result. Otherwise every frame cropped from the
-        // sheet decodes the whole sheet again.
-        let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let img = CGImageSourceCreateImageAtIndex(src, 0, options) else { return nil }
-        return img
+    private static func canvas(_ width: Int, _ height: Int) -> CGContext? {
+        CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
     }
 
     private static func decodeViaNSImage(at url: URL) -> CGImage? {
@@ -218,12 +195,6 @@ struct PetPack {
               let tiff = ns.tiffRepresentation,
               let rep = NSBitmapImageRep(data: tiff) else { return nil }
         return rep.cgImage
-    }
-
-    private static func writePNG(_ image: CGImage, to url: URL) {
-        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else { return }
-        CGImageDestinationAddImage(dest, image, nil)
-        _ = CGImageDestinationFinalize(dest)
     }
 
     /// Crop the spritesheet into per-state frame arrays based on metadata.

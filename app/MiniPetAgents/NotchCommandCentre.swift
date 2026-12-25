@@ -496,9 +496,16 @@ final class NotchCommandCentre: NSObject {
             model.asks = installed.flatMap { pet in
                 PetConversation.of(pet.slug).pending.map { NotchModel.Ask(pet: pet.slug, request: $0) }
             } + SessionWatcher.shared.held.map { NotchModel.Ask(pet: $0.session, request: $0.request) }
-            set(\.lines, model.front.map { $0.elsewhere == nil ? NotchModel.lines(from: PetConversation.of($0.id)) : [] } ?? [])
+            loadLines()
         }
         updateHold()
+    }
+
+    /// The messages change in the same instant as the pet. If they waited for
+    /// the row to rest, one pet's name would stand over another's words.
+    private func loadLines() {
+        set(\.lines, model.isDemo ? NotchDemoData.lines(for: model.front)
+            : model.front.map { $0.elsewhere == nil ? NotchModel.lines(from: PetConversation.of($0.id)) : [] } ?? [])
     }
 
     /// Assigning an equal value would still redraw everything that reads it.
@@ -619,6 +626,7 @@ final class NotchCommandCentre: NSObject {
         }
         model.actions.layoutChanged = { [weak self] in self?.layoutChanged() }
         model.actions.carouselMoved = { [weak self] in self?.startSettling() }
+        model.actions.frontChanged = { [weak self] in self?.loadLines() }
         model.actions.callHome = { [weak self] in
             self?.controller?.callEveryoneHome()
             self?.refresh()

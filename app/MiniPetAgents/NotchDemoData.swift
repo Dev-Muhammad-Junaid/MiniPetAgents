@@ -148,7 +148,7 @@ enum NotchDemoData {
         return out
     }
 
-    private static func lines(for pet: NotchModel.Pet?) -> [NotchModel.Line] {
+    static func lines(for pet: NotchModel.Pet?) -> [NotchModel.Line] {
         guard let pet else { return [] }
         var out: [NotchModel.Line] = []
         func say(_ kind: NotchModel.Line.Kind, _ text: String) { out.append(.init(id: out.count, kind: kind, text: text)) }

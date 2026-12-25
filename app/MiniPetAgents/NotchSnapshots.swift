@@ -158,10 +158,11 @@ enum NotchSnapshots {
             ("6-activity", { c.model.show(.activity) }, 0.6),
             ("7-close", { c.dismiss() }, 0.6),
         ]
-        if folder == nil {
+        if folder == nil || only.contains(where: { $0 > 7 }) {
             // Once more, now that everything has been built.
-            acts += [("8-open-again", { c.open(mode: .pets) }, 0.6), ("9-chat-again", { c.model.show(.chat) }, 0.6),
-                     ("10-close-again", { c.dismiss() }, 0.6)]
+            acts += [("8-open-again", { c.open(mode: .pets, showPet: true) }, 0.6), ("9-next-while-open", { c.model.step(1) }, 0.6),
+                     ("10-chat-again", { c.model.show(.chat) }, 0.6), ("11-next-in-chat", { c.model.step(1) }, 0.6),
+                     ("12-close-again", { c.dismiss() }, 0.6)]
         }
         // Written once filming is over: saving a frame takes longer than one.
         var reel: [(String, CGImage)] = []
@@ -230,7 +231,7 @@ enum NotchSnapshots {
         CFRunLoopAddObserver(CFRunLoopGetMain(), watch, .commonModes)
         DispatchQueue.main.asyncAfter(deadline: .now() + length) {
             CFRunLoopRemoveObserver(CFRunLoopGetMain(), watch, .commonModes)
-            print(String(format: "%-15@ start %5.1f ms   heaviest frame %5.1f ms   frames over 8.3 ms: %2d of %2d   total %4.0f ms",
+            print(String(format: "%-18@ start %5.1f ms   heaviest frame %5.1f ms   frames over 8.3 ms: %2d of %2d   total %4.0f ms",
                          name as NSString, first, work.max() ?? 0, work.filter { $0 > 8.3 }.count, work.count, first + work.reduce(0, +)))
             fflush(stdout)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: next)
