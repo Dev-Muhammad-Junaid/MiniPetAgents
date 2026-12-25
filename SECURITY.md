@@ -38,9 +38,10 @@ far each pet's agent may go, under **Settings → Pets**:
   are running. If you turn on **Answer them from the notch**, the app adds a
   plugin to Claude Code that also tells it what each one is doing. That goes
   through a socket on your Mac that only you can open.
-- **Adding a pet from the gallery runs a script from the internet:**
-  `curl -fsSL https://petdex.dev/install/<slug> | sh`. The five pets that come
-  with the app don't need it.
+- **A pet from petdex is two files made by a stranger:** a short description and
+  a picture. The app fetches both itself, only from petdex's own address, checks
+  them, and never runs anything. The five pets that come with the app need no
+  download.
 - **Chats are saved unencrypted** in
   `~/Library/Application Support/MiniPetAgents/`.
 
@@ -52,8 +53,7 @@ The app has no telemetry. Your prompts go to the provider whose CLI you chose.
   on Ask first.
 - An approval given without you, or one that covers more than the app showed you.
 - A way to make the app run a command or send a prompt you didn't ask for.
-- A pet pack or slug that runs code, or writes outside its own folder, beyond
-  the install script described above.
+- A pet that runs code, or writes outside its own folder.
 - Anything wrong with a release build or the workflows that make it.
 
 A bug in one of the CLIs belongs with its vendor, and a malicious pack belongs
