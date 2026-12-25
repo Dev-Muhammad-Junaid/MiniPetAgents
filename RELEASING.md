@@ -103,8 +103,8 @@ Auto-update is wired up but switched off, because `SUEnableAutomaticChecks` is
    points at `raw.githubusercontent.com/.../main/appcast.xml`.
 4. Flip `SUEnableAutomaticChecks` to `true` in the same commit.
 
-Until all four are done, leave it off: a feed URL that 404s makes "Check for
-Updates…" fail with an error rather than a clean "you're up to date".
+Until all four are done, leave it off. **Check for Updates…** opens the list of
+releases on GitHub for as long as there is no `SUPublicEDKey`.
 
 ## 6. Demo video
 
