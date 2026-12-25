@@ -120,6 +120,9 @@ swiftc -O scripts/make-demo-video.swift -o /tmp/demo
 The desktop, pointer, captions and terminal window around the notch are drawn
 by the script. Say so wherever the video is shown.
 
+The README's pictures come from the app as well:
+`scripts/make-pictures.sh "…/Mini Pet Agents.app"`.
+
 For the pets on the desktop, record the screen (Cmd-Shift-5) and turn it into a
 GIF with `./scripts/make-demo-gif.sh recording.mov docs/demo.gif`. Keep it under
 about 5MB or GitHub is slow to load it.

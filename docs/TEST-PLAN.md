@@ -8,7 +8,7 @@ Cheapest first:
 |---|---|---|
 | CLI contract | `./scripts/check-agents.py` | the arguments we pass are still accepted |
 | Session layer | `"…/Mini Pet Agents" --self-test-agents` | a real turn through the app's own session classes |
-| Feature logic | `"…/Mini Pet Agents" --self-test-features` | the notch, sessions, what each agent prints, sprite packs, preferences, damaged packs (287 checks) |
+| Feature logic | `"…/Mini Pet Agents" --self-test-features` | the notch, sessions, what each agent prints, sprite packs, preferences, damaged packs (292 checks) |
 | Outside sessions | `"…/Mini Pet Agents" --self-test-sessions` | two real Claude sessions with the plugin: one command allowed, one refused |
 | Edge cases | `"…/Mini Pet Agents" --self-test-edges` | killed CLI, busy state, stale working dir, cleanup (10 checks), with the first agent that is installed or `--provider <name>` |
 | Manual | this document | anything that needs a window, a sprite in motion or a pointer |

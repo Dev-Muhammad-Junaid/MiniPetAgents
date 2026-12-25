@@ -81,9 +81,12 @@ let backdrop: CGImage = {
     write("9:41", 13, .regular, 912, 8, alpha: 0.95, centred: false, in: c)
     return c.makeImage()!
 }()
-let icon = NSImage(contentsOfFile: resources + "AppIcon.icns")!.cgImage(forProposedRect: nil, context: nil, hints: nil)!
-let sheets = ["pip", "moss", "ember", "iris", "bolt"].map {
-    NSImage(contentsOfFile: resources + "StarterPets/\($0)/spritesheet.png")!.cgImage(forProposedRect: nil, context: nil, hints: nil)!
+let icon: CGImage = {                                                    // the way macOS draws it
+    var size = CGRect(x: 0, y: 0, width: 512, height: 512)
+    return NSWorkspace.shared.icon(forFile: (args[2] as NSString).standardizingPath).cgImage(forProposedRect: &size, context: nil, hints: nil)!
+}()
+let waves = ["pip", "moss", "ember", "iris", "bolt"].map {
+    NSImage(contentsOfFile: resources + "StarterPets/\($0)/smooth/waving.webp")!.cgImage(forProposedRect: nil, context: nil, hints: nil)!
 }
 let shots = try FileManager.default.contentsOfDirectory(atPath: folder.path).compactMap { n in Int(n.dropLast(4)).map { ($0, n) } }.sorted { $0.0 < $1.0 }
 
@@ -191,8 +194,8 @@ func frame(_ t: Double) -> Data {
         c.saveGState()
         c.setAlpha(a)
         c.put(icon, CGRect(x: 432, y: 84, width: 96, height: 96))
-        for (i, sheet) in sheets.enumerated() {
-            let cell = sheet.cropping(to: CGRect(x: (Int(t * 6) + i) % 4 * 192, y: 3 * 208, width: 192, height: 208))!
+        for (i, wave) in waves.enumerated() {
+            let cell = wave.cropping(to: CGRect(x: (Int(t * 20) + i * 4) % (wave.width / 192) * 192, y: 0, width: 192, height: 208))!
             c.put(cell, CGRect(x: 480 - 230 + CGFloat(i) * 92, y: 318, width: 92, height: 99.7))
         }
         c.restoreGState()

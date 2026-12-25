@@ -82,11 +82,12 @@ the agents on your Mac and gives each one a pet.
 
 ![Pip, Moss, Ember, Iris and Bolt](docs/pets.png)
 
-Pip, Moss, Ember, Iris and Bolt were made for this app. They are drawn by
-[a script](scripts/draw-pets.swift), so you can change them or add your own:
+Pip, Moss, Ember, Iris and Bolt were made for this app. They are small 3D models
+written as [code](scripts/pets/pets.metal) and lit like toys in a photo studio.
+Change a colour, a pose or a hat there, and a script makes every frame again:
 
 ```bash
-swift scripts/draw-pets.swift app/MiniPetAgents/StarterPets
+scripts/make-pets.sh iris
 ```
 
 The app also plays any [petdex](https://petdex.dev) pack in `~/.codex/pets/`,

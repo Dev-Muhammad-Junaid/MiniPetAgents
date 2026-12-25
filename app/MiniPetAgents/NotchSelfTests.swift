@@ -173,8 +173,21 @@ enum NotchSelfTest {
             let usual = PetPack.usualRows(of: slug)
             expect(rows.allSatisfy { $0.value.frames.count > (usual[$0.key]?.frames.count ?? .max) }, "\(slug) moves more smoothly than its usual sheet")
             expect((Array(rows.values) + Array(usual.values)).allSatisfy { row in !row.frames.contains { SpriteHitGeometry.isBlank($0) } }, "\(slug) never blinks out")
+            expect((Array(rows.values) + Array(usual.values)).allSatisfy { row in !row.frames.contains(where: isCutOff) }, "\(slug) is never cut off at the edge of the picture")
             expect(rows.values.allSatisfy { (60 / $0.fps).truncatingRemainder(dividingBy: 1) == 0 }, "\(slug) shows every frame for the same time")
         }
+    }
+
+    /// Whether anything is drawn on the outermost pixels, which means that the
+    /// pet goes on outside its picture.
+    private static func isCutOff(_ image: CGImage) -> Bool {
+        let w = image.width, h = image.height
+        guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return true }
+        c.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        guard let p = c.data?.bindMemory(to: UInt8.self, capacity: w * h * 4) else { return true }
+        let drawn = { (x: Int, y: Int) in p[(y * w + x) * 4 + 3] > 24 }
+        return (0..<w).contains { drawn($0, 0) || drawn($0, h - 1) } || (0..<h).contains { drawn(0, $0) || drawn(w - 1, $0) }
     }
 
     private static func wait(_ seconds: TimeInterval) {
