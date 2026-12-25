@@ -127,6 +127,7 @@ struct RestingView: View {
 /// pulses is a pet at work; its colour says how it is getting on.
 struct RosterCluster: View {
     let pets: [NotchModel.Pet]
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var hasSymbols
 
     var body: some View {
         let shown = Array(pets.sorted { $0.status.urgency > $1.status.urgency }.prefix(4))
@@ -135,8 +136,13 @@ struct RosterCluster: View {
             ForEach(0..<max(1, (shown.count + columns - 1) / columns), id: \.self) { r in
                 HStack(spacing: 4) {
                     ForEach(shown.dropFirst(r * columns).prefix(columns)) { pet in
-                        PulseDot(tint: NSColor(hex: pet.status.hex), isPulsing: pet.status == .working)
-                            .frame(width: 12, height: 12)
+                        if hasSymbols {
+                            Image(systemName: pet.status.symbol).font(.system(size: 9, weight: .heavy)).foregroundStyle(pet.status.color)
+                                .frame(width: 12, height: 12)
+                        } else {
+                            PulseDot(tint: NSColor(hex: pet.status.hex), isPulsing: pet.status == .working)
+                                .frame(width: 12, height: 12)
+                        }
                     }
                 }
             }
@@ -238,7 +244,7 @@ struct ModeRail: View {
                     .padding(.horizontal, 12)
                     .frame(height: 30)
                     .background {
-                        if isOn { Capsule(style: .circular).fill(NotchTheme.pill).matchedGeometryEffect(id: "pill", in: rail) }
+                        if isOn { Capsule(style: .circular).fill(NotchTheme.pill).edged(Capsule(style: .circular)).matchedGeometryEffect(id: "pill", in: rail) }
                     }
                     .overlay(alignment: .topTrailing) {
                         if mode == .pets, !isOn, !model.asks.isEmpty {
@@ -249,6 +255,7 @@ struct ModeRail: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(mode.title)
+                .accessibilityValue(mode == .pets && !isOn && !model.asks.isEmpty ? "A pet needs you" : "")
                 .accessibilityAddTraits(isOn ? .isSelected : [])
             }
         }
@@ -519,7 +526,7 @@ struct PetDetail: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 0) {
                     Text(pet.word).contentTransition(.opacity)
-                    if pet.status == .working { Text("…").foregroundStyle(NotchTheme.muted) }
+                    if pet.status == .working { Text("…").foregroundStyle(NotchTheme.muted).accessibilityHidden(true) }
                 }
                 .font(.system(size: 26, weight: .semibold)).tracking(-0.5)
                 .foregroundStyle(NotchTheme.ink).lineLimit(1).minimumScaleFactor(0.7)
@@ -551,6 +558,7 @@ struct PetDetail: View {
 /// The last three things a pet did. Older ones fade, so the eye lands on now.
 struct StepTrail: View {
     let steps: [NotchModel.Step]
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -561,7 +569,7 @@ struct StepTrail: View {
                     Spacer(minLength: 0)
                 }
                 .foregroundStyle(NotchTheme.inkSoft)
-                .opacity([0.38, 0.62, 1][max(0, 3 - steps.count + i)])
+                .opacity((contrast == .increased ? [0.75, 0.88, 1] : [0.38, 0.62, 1])[max(0, 3 - steps.count + i)])
             }
         }
         .padding(.leading, 16)

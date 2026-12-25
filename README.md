@@ -29,6 +29,7 @@ when it needs you, and jumps for joy when it is done.
 | **Ask first by default** | Each pet can ask before acting, edit files freely, or have full access. You choose per pet. Codex, Cursor and Copilot can't ask from here, so they only look until you allow more. |
 | **Chats go on** | Quit the app or restart your Mac, and every chat continues where it was. An agent with nothing to do leaves after ten minutes, which frees hundreds of megabytes. |
 | **Activity** | What ran, how long it took and what it cost, across all of them. |
+| **For everyone** | VoiceOver reads every state and says when a pet needs you. Increase Contrast, Reduce Motion and Differentiate Without Colour are followed. |
 | **Out of the way** | Closed, it is just your notch, and clicks go straight through. |
 
 ![A pet asking before it changes a file, with the change itself](docs/notch-asking.png)
@@ -134,7 +135,7 @@ APP="path/to/Mini Pet Agents.app/Contents/MacOS/Mini Pet Agents"
 "$APP" --self-test-approvals   # do they ask, and is the answer followed?
 "$APP" --self-test-sessions    # two real Claude sessions, answered by the app
 "$APP" --self-test-petdex      # finds, fetches and adds one real pet
-"$APP" --snapshot-notch out/   # a picture of every state
+"$APP" --snapshot-notch out/   # a picture of every state; add --spoken for what VoiceOver reads
 ./scripts/check-agents.py      # are the options we pass still accepted?
 ```
 

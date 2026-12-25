@@ -604,10 +604,19 @@ final class NotchCommandCentre: NSObject {
     }
 
     func announce(_ id: String, _ status: PetStatus, for seconds: TimeInterval) {
-        guard stages.stage != .expanded, NotchSettings.opensForNews else { return }
+        guard NotchSettings.opensForNews else { return }
+        if let pet = model.pets.first(where: { $0.id == id }) { say("\(pet.name): \(status.label)") }
+        guard stages.stage != .expanded else { return }
         model.notice = .init(pet: id, status: status)
         stages.alert(until: now() + seconds)
         apply()
+    }
+
+    /// For VoiceOver. Nothing happens if it is off.
+    private func say(_ text: String) {
+        guard let panel, NSWorkspace.shared.isVoiceOverEnabled else { return }
+        NSAccessibility.post(element: panel, notification: .announcementRequested,
+                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
     // MARK: - Actions
@@ -677,7 +686,10 @@ final class NotchCommandCentre: NSObject {
         }
         model.actions.layoutChanged = { [weak self] in self?.layoutChanged() }
         model.actions.carouselMoved = { [weak self] in self?.startSettling() }
-        model.actions.frontChanged = { [weak self] in self?.follow() }
+        model.actions.frontChanged = { [weak self] in
+            self?.follow()
+            if self?.stages.stage == .expanded, let pet = self?.model.front { self?.say("\(pet.name), \(pet.status.label)") }
+        }
         model.actions.callHome = { [weak self] in
             self?.controller?.callEveryoneHome()
             self?.refresh()

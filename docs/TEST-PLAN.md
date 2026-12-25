@@ -50,6 +50,9 @@ Legend: **[A]** automated · **[M]** manual · **[S]** in the smoke set.
 | P-21 **[A]** | An agent asks before it changes or adds a file | The card shows the lines that go and come. Anything that can't be seen, such as an invisible character, is spelled out |
 | P-22 **[A]** | An agent asks to use a tool from an MCP server | The card has the tool's own name and every value it is given. It never claims to be a change to a file |
 | P-23 **[A]** | The question is long, or the display is small | The text scrolls, and the buttons stay in sight on 1024 × 640 too. A line of a megabyte doesn't hold up the app |
+| P-24 **[A]** | Read every state the way VoiceOver does (`--snapshot-notch out/ --spoken`) | Every control has a name, nothing is read twice, decoration is silent, and **Allow once** can be pressed |
+| P-25 **[M]** | With VoiceOver on, let a pet finish or ask | Its name and state are spoken, unless news is turned off in Settings |
+| P-26 **[A]** | Increase Contrast and Differentiate Without Colour | Pictures 40 to 44: lighter text, outlines around every card and button, and symbols instead of coloured lights |
 
 ## 2. Adding and keeping pets
 

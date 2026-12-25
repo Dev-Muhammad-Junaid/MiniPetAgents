@@ -8,11 +8,13 @@ struct AskCard: View {
     let ask: NotchModel.Ask
     @State private var answers: [String: Set<String>] = [:]
     @State private var step = 0
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: PetStatus.needsYou.symbol).font(.system(size: 13)).foregroundStyle(PetStatus.needsYou.color)
+                    .accessibilityHidden(true)
                 Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(NotchTheme.ink).lineLimit(2).layoutPriority(1)
                 if let purpose = ask.request.purpose {
                     Text("“\(purpose.revealed)”").font(.system(size: 12)).foregroundStyle(NotchTheme.muted).lineLimit(1).help(purpose)
@@ -28,7 +30,7 @@ struct AskCard: View {
         .padding(18)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .overlay(RoundedRectangle(cornerRadius: NotchTheme.cardRadius, style: .continuous)
-            .strokeBorder(PetStatus.needsYou.color.opacity(0.35), lineWidth: 1))
+            .strokeBorder(PetStatus.needsYou.color.opacity(contrast == .increased ? 1 : 0.35), lineWidth: 1))
     }
 
     private var title: String {
@@ -70,6 +72,7 @@ struct AskCard: View {
             ScrollView {
                 Text(MarkdownText.inline(plan)).font(.system(size: 13)).foregroundStyle(NotchTheme.inkSoft)
                     .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    .spoken(MarkdownText.plain(plan))
             }
             .scrollIndicatorsFlash(onAppear: true)
             HStack(spacing: 8) {
@@ -213,8 +216,9 @@ private struct WordList: View {
             let pieces = text.pieces(of: 2_000)
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(pieces.indices, id: \.self) { i in
-                    ((i == 0 ? name.map { Text($0 + "  ").foregroundColor(NotchTheme.muted) } : nil) ?? Text(""))
-                        + Text(pieces[i].revealed)
+                    (((i == 0 ? name.map { Text($0 + "  ").foregroundColor(NotchTheme.muted) } : nil) ?? Text(""))
+                        + Text(pieces[i].revealed))
+                        .spoken((i == 0 ? name.map { $0 + ": " } ?? "" : "") + pieces[i].revealed)
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -269,14 +273,13 @@ private struct ChangeList: View {
         }
         .font(.system(size: 11.5, weight: .medium, design: .monospaced))
         .padding(.horizontal, 12).frame(minHeight: 28)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(place(change.path)), \(change.note.map { "\($0), " } ?? "")\(change.added) added, \(change.removed) removed")
+        .spoken("\(place(change.path).revealed), \(change.note.map { "\($0), " } ?? "")\(change.added) lines added, \(change.removed) removed")
     }
 
     private func row(_ line: FileChange.Line) -> some View {
         let (mark, tint, said): (String, Color?, String) = switch line.kind {
-        case .added:   ("+", PetStatus.done.color, "Added")
-        case .removed: ("−", PetStatus.failed.color, "Removed")
+        case .added:   ("+", PetStatus.done.color, "Added: ")
+        case .removed: ("−", PetStatus.failed.color, "Removed: ")
         case .same:    (" ", nil, "")
         case .gap:     ("⋯", nil, "")
         }
@@ -288,8 +291,7 @@ private struct ChangeList: View {
         .font(.system(size: 11.5, design: .monospaced))
         .padding(.horizontal, 12).frame(minHeight: Self.rowHeight)
         .background(tint?.opacity(0.13))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(line.kind == .gap ? "Lines left out" : "\(said) \(line.text)")
+        .spoken(line.kind == .gap ? "Lines left out" : said + line.text.revealed)
     }
 
     /// Short if it is where the pet works, and in full if it isn't.

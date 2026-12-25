@@ -45,7 +45,10 @@ enum NotchSnapshots {
         shot("03-resting-done", notched, .resting) { m in m.notice = pet(2).map { .init(pet: $0, status: .done) } }
         shot("04-pets")
         shot("05-pet-open") { $0.openPet(true) }
-        shot("06-asking", front: 1) { $0.openPet(true) }
+        shot("06-asking", front: 1) { m in
+            m.openPet(true)
+            m.actions.decide = { _, decision in decided.append("\(decision)") }
+        }
         shot("07-chat") { $0.show(.chat) }
         shot("08-chat-asking", front: 1) { $0.show(.chat) }
         shot("09-activity") { $0.show(.activity) }
@@ -97,6 +100,14 @@ enum NotchSnapshots {
             m.openPet(true)
             m.asks = pet(1).map { [.init(pet: $0, request: issue)] } ?? []
         }
+        // Increase Contrast, and Differentiate Without Colour.
+        isStrong = true
+        shot("40-contrast-pet-open") { $0.openPet(true) }
+        shot("41-contrast-asking", front: 1) { $0.openPet(true) }
+        shot("42-contrast-chat") { $0.show(.chat) }
+        shot("43-contrast-activity") { $0.show(.activity) }
+        shot("44-contrast-resting", notched, .resting)
+        isStrong = false
         shot("24-new-pets") { $0.greeting = Welcome.introduction(to: ["ghost"], isAnswered: false) }
 
         for (i, page) in SettingsRoute.Page.allCases.enumerated() {
@@ -122,6 +133,25 @@ enum NotchSnapshots {
             for w in windows where !write(w, to: folder.appendingPathComponent((w.identifier?.rawValue ?? w.title) + ".png")) { failed += 1 }
             print("\(windows.count - failed) of \(windows.count) states drawn in \(folder.path)")
             fflush(stdout)
+            guard CommandLine.arguments.contains("--spoken") else { exit(failed == 0 ? 0 : 1) }
+            setvbuf(stdout, nil, _IOLBF, 0)
+            for w in windows {
+                windows.forEach { $0 === w ? $0.orderFrontRegardless() : $0.orderOut(nil) }
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+                let words = Spoken.windows().flatMap { Spoken.all(in: $0.element) }
+                print("\n== \(w.identifier?.rawValue ?? w.title)")
+                words.forEach { print("   \($0)") }
+                var wrong = words.isEmpty ? ["says nothing"] : Spoken.problems(in: words, isNotch: w.identifier == nil)
+                if w.title == "06-asking" {
+                    // Pressed from the keyboard, the way VoiceOver does it.
+                    words.first { $0.label == "Allow once" }.map { _ = Spoken.press($0) }
+                    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+                    if decided != ["allow"] { wrong.append("“Allow once” can't be pressed") }
+                }
+                wrong.forEach { print("   ✗ \($0)") }
+                if !wrong.isEmpty { failed += 1 }
+            }
+            print("\n\(windows.count - failed) of \(windows.count) windows read well")
             exit(failed == 0 ? 0 : 1)
         }
     }
@@ -371,6 +401,9 @@ enum NotchSnapshots {
     private static let plan = PermissionRequest(id: "p", provider: .claude, tool: "ExitPlanMode", input: [
         "plan": "**Move uploads to a queue**\n\n1. Add a `jobs` table and a small worker\n2. Change the upload route to enqueue and return at once\n3. Show progress in the header\n4. Keep the old route behind a flag for one release"])
 
+    private static var isStrong = false
+    private static var decided: [String] = []
+
     private static func show(_ name: String, _ model: NotchModel) {
         let size = NSSize(width: 860, height: max(520, model.shelfSize.height + 40))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless,
@@ -378,7 +411,9 @@ enum NotchSnapshots {
         window.title = name
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)
-        let host = NSHostingView(rootView: SnapshotStage(model: model).frame(width: size.width, height: size.height))
+        let host = NSHostingView(rootView: SnapshotStage(model: model).frame(width: size.width, height: size.height)
+            .environment(\._colorSchemeContrast, isStrong ? .increased : .standard)
+            .environment(\._accessibilityDifferentiateWithoutColor, isStrong))
         host.safeAreaRegions = []
         window.contentView = host
         // Past the right-hand edge of every display.

@@ -141,13 +141,23 @@ struct TurnMeta: View {
     var body: some View {
         if let startedAt {
             if let endedAt {
-                Text(line(endedAt.timeIntervalSince(startedAt)))
+                text(endedAt.timeIntervalSince(startedAt))
             } else {
                 TimelineView(.periodic(from: startedAt, by: 1)) { context in
-                    Text(line(NotchMotion.clock(context.date).timeIntervalSince(startedAt)))
+                    text(NotchMotion.clock(context.date).timeIntervalSince(startedAt))
                 }
             }
         }
+    }
+
+    private func text(_ seconds: TimeInterval) -> some View { Text(line(seconds)).accessibilityLabel(Self.said(seconds, usage)) }
+
+    /// In whole words, for VoiceOver: "3 minutes, 4 seconds, 22,104 tokens, $0.28".
+    static func said(_ seconds: TimeInterval, _ usage: TurnUsage?) -> String {
+        var parts = [Duration.seconds(max(0, seconds.rounded(.down))).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))]
+        if let t = usage?.tokens, t > 0 { parts.append("\(t.formatted()) tokens") }
+        if let c = usage?.costUSD, c > 0 { parts.append(c < 0.01 ? "less than a cent" : TurnUsage.money(c)) }
+        return parts.joined(separator: ", ")
     }
 
     private func line(_ seconds: TimeInterval) -> String {
@@ -164,7 +174,8 @@ struct StatusChip: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            Image(systemName: status.symbol).font(.system(size: 9, weight: .bold))
+            // A tick would be read as "selected".
+            Image(systemName: status.symbol).font(.system(size: 9, weight: .bold)).accessibilityHidden(true)
             Text(status.label.lowercased()).font(.system(size: 11, weight: .semibold))
         }
         .foregroundStyle(status.color)
@@ -231,6 +242,26 @@ struct IconButton: View {
 extension View {
     /// The raised card every body sits on.
     func notchCard() -> some View {
-        background(RoundedRectangle(cornerRadius: NotchTheme.cardRadius, style: .continuous).fill(NotchTheme.card))
+        let shape = RoundedRectangle(cornerRadius: NotchTheme.cardRadius, style: .continuous)
+        return background { shape.fill(NotchTheme.card).edged(shape) }
+    }
+
+    /// An outline for what otherwise stands out by its shade alone. Only there
+    /// for anyone who has turned on Increase Contrast. Where the corners take up
+    /// the whole height, a continuous one leaves a stray line at each end.
+    func edged(_ shape: some InsettableShape) -> some View { modifier(Edge(shape: shape)) }
+
+    /// Read once and as this. Text that can be selected is there twice otherwise.
+    func spoken(_ text: String) -> some View {
+        accessibilityElement(children: .ignore).accessibilityAddTraits(.isStaticText).accessibilityLabel(text)
+    }
+}
+
+private struct Edge<S: InsettableShape>: ViewModifier {
+    let shape: S
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        content.overlay { if contrast == .increased { shape.strokeBorder(NotchTheme.hairline, lineWidth: 1).allowsHitTesting(false) } }
     }
 }

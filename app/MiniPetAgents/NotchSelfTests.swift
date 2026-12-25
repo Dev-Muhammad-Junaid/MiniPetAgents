@@ -16,6 +16,31 @@ enum NotchSelfTest {
         section("what you agree to"); asking(expect)
         section("first launch"); welcome(expect)
         section("live pets"); livePets(expect)
+        section("for eyes and ears"); access(expect)
+    }
+
+    private static func access(_ expect: Expect) {
+        func light(_ color: Color, _ contrast: ColorSchemeContrast) -> Double {
+            var e = EnvironmentValues()
+            (e.colorScheme, e._colorSchemeContrast) = (.dark, contrast)
+            let c = color.resolve(in: e)
+            return 0.2126 * Double(c.linearRed) + 0.7152 * Double(c.linearGreen) + 0.0722 * Double(c.linearBlue) + 0.05
+        }
+        func ratio(_ color: Color, _ contrast: ColorSchemeContrast) -> Double { light(color, contrast) / light(NotchTheme.card, contrast) }
+        expect(ratio(NotchTheme.muted, .standard) >= 4.5 && ratio(NotchTheme.hairline, .standard) < 1.6, "grey text can be read on the card, and lines stay quiet")
+        expect(ratio(NotchTheme.muted, .increased) >= 7 && ratio(NotchTheme.hairline, .increased) >= 3, "with Increase Contrast, both stand out much more")
+
+        let this = AXUIElementCreateApplication(getpid())
+        func word(_ role: String, _ label: String = "", value: String = "", chosen: Bool = false) -> Spoken {
+            Spoken(element: this, role: role, label: label, value: value, help: "", isSelected: chosen, isEnabled: true, actions: [])
+        }
+        let bad = [[word("TextField")], [word("Image", "Block")], [word("StaticText", value: "push"), word("StaticText", value: "push")],
+                   (1...3).map { word("Button", "\($0)", chosen: true) }]
+        expect(bad.allSatisfy { Spoken.problems(in: $0, isNotch: true).count == 1 }, "the check of spoken words finds a missing name, decoration, a double and a false choice")
+        expect(Spoken.problems(in: [word("Button", "Pets", chosen: true), word("Button", "Zoro, Claude, Ready", chosen: true), word("StaticText", value: "push")],
+                               isNotch: true).isEmpty, "and is content where all is well")
+        let said = TurnMeta.said(184, TurnUsage(inputTokens: 22_000, outputTokens: 104, costUSD: 0.28))
+        expect(said.contains("$0.28") && !said.contains("3m") && !said.contains("22k"), "time and use are said in whole words (\(said))")
     }
 
     private static func layout(_ expect: Expect) {
