@@ -194,8 +194,10 @@ enum FeatureSelfTest {
             files = Set((try? FileManager.default.subpathsOfDirectory(atPath: folder.path)) ?? [])
         }
 
+        /// Without what Sparkle notes for itself. On a Mac where the app has never
+        /// been opened, that can be in the middle of the checks.
         func changes(since later: Belongings) -> [String] {
-            let keys = Set(settings.keys).union(later.settings.keys).filter { settings[$0] as? NSObject != later.settings[$0] as? NSObject }
+            let keys = Set(settings.keys).union(later.settings.keys).filter { !$0.hasPrefix("SU") && settings[$0] as? NSObject != later.settings[$0] as? NSObject }
             return keys.sorted() + files.symmetricDifference(later.files).sorted()
         }
 

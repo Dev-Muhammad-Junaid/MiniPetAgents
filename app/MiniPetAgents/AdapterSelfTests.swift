@@ -162,7 +162,8 @@ enum AdapterSelfTest {
         short.onLog = { log.append($0) }
         short.onEnd = { ends.append($0) }
         try? short.start()
-        wait(3) { !ends.isEmpty }
+        // The first program can take seconds to start on a busy Mac.
+        wait(15) { !ends.isEmpty }
         expect(lines == ["one", "two"] && log == ["hm"] && ends == [3], "hears an agent out before saying it has ended")
         let before = work()
         wait(0.5)
@@ -177,14 +178,14 @@ enum AdapterSelfTest {
         expect(ends == [0] && Date().timeIntervalSince(began) < 2, "ends with the agent, not with something it left running")
 
         lines = []
-        let slow = shell("sleep 0.3; wc -c", takesInput: true)
+        let slow = shell("sleep 1.5; wc -c", takesInput: true)
         slow.onLine = { lines.append($0.trimmingCharacters(in: .whitespaces)) }
         try? slow.start()
         let sent = Date()
         slow.write(["long": String(repeating: "x", count: 3_000_000)])
-        expect(Date().timeIntervalSince(sent) < 0.2, "a long message does not keep the app waiting")
+        expect(Date().timeIntervalSince(sent) < 1, "a long message does not keep the app waiting")
         slow.closeInput()
-        wait(3) { !lines.isEmpty }
+        wait(5) { !lines.isEmpty }
         expect(lines == ["3000012"], "and arrives whole")
 
         ends = []

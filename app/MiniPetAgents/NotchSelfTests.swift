@@ -160,7 +160,7 @@ enum NotchSelfTest {
         act { if let last = c.model.pets.last?.id { c.model.bringToFront(last) }; c.dismiss() }
         wait(0.1)
         expect(c.panel?.isVisible == true, "closing is a movement, whatever else happens in that moment")
-        wait(0.8)
+        for _ in 0..<40 where c.panel?.isVisible == true { wait(0.1) }
         expect(c.panel?.isVisible == false, "closed, the window is gone from the screen")
         expect(c.stages.nextDeadline == nil, "and no timer is running")
         c.stop()
@@ -265,7 +265,13 @@ enum NotchSelfTest {
             host.layoutSubtreeIfNeeded()
         }
         let took = -start.timeIntervalSinceNow
-        expect(took < 1, String(format: "a megabyte in one line, or 20,000 lines, do not hold up the app (%.2f s for three)", took))
+        // An Intel Mac takes longer: 1.1 s on GitHub's, against 0.2 s on Apple silicon.
+        #if arch(x86_64)
+        let limit = 3.0
+        #else
+        let limit = 1.0
+        #endif
+        expect(took < limit, String(format: "a megabyte in one line, or 20,000 lines, do not hold up the app (%.2f s for three)", took))
 
         let four = ask("AskUserQuestion", ["questions": [["question": "Which?", "options": (1...4).map { ["label": "\($0)"] }]]])
         for (w, h) in [(1024, 640), (1280, 800), (1440, 900), (1512, 982)] {
