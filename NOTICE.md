@@ -52,6 +52,14 @@ counts, and durations) follows the petdex sprite-sheet specification.
 
 ---
 
+## Bloub
+
+The live pets were inspired by [Bloub](https://github.com/meowsora/bloub), an
+MIT-licensed library of small animated characters. The pets, their shader and
+their movement were made for this app: no code or artwork of Bloub is included.
+
+---
+
 ## Sparkle
 
 Auto-update support uses [Sparkle](https://sparkle-project.org), distributed

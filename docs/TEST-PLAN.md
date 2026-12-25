@@ -8,7 +8,7 @@ Cheapest first:
 |---|---|---|
 | CLI contract | `./scripts/check-agents.py` | the arguments we pass are still accepted |
 | Session layer | `"…/Mini Pet Agents" --self-test-agents` | a real turn through the app's own session classes |
-| Feature logic | `"…/Mini Pet Agents" --self-test-features` | the notch, sessions, what each agent prints, sprite packs, pets from petdex, preferences, damaged packs (310 checks) |
+| Feature logic | `"…/Mini Pet Agents" --self-test-features` | the notch, sessions, what each agent prints, the live pets, walking, sprite packs, pets from petdex, preferences, damaged packs (over 300 checks) |
 | Outside sessions | `"…/Mini Pet Agents" --self-test-sessions` | two real Claude sessions with the plugin: one command allowed, one refused |
 | petdex | `"…/Mini Pet Agents" --self-test-petdex [word]` | the real list, a search, one real pet, and adding it to an empty folder. `--pictures <folder>` also draws the window |
 | Edge cases | `"…/Mini Pet Agents" --self-test-edges` | killed CLI, busy state, stale working dir, cleanup (10 checks), with the first agent that is installed or `--provider <name>` |
@@ -58,15 +58,27 @@ Legend: **[A]** automated · **[M]** manual · **[S]** in the smoke set.
 
 | ID | Case | Expected |
 |---|---|---|
-| M-01 **[M][S]** | Dock placement, watch 60s | Paces, turns at both ends, no freeze between legs |
+| M-01 **[M][S]** | Dock placement, watch 60s | Covers ground whenever its legs move, turns at both ends, and never stops where another pet hides it |
 | M-02 **[A]** | Every frame of every state is non-blank | `--self-test-features` names the offending frame indices |
-| M-03 **[M]** | Free roam | Wanders the whole visible frame, stays inside it |
+| M-03 **[M]** | Free roam | Strolls at a walking pace, stays inside the visible frame |
 | M-04 **[M]** | Left / right stack | Sits against that edge, multiple pets stack without overlap |
 | M-05 **[M]** | Drag a pet slowly, drop on the dock | Drop-zone overlay highlights; pet re-homes to dock |
-| M-06 **[M]** | Walk speed slow / normal / fast | Visibly different traversal time, no velocity jump on change |
+| M-06 **[A]** | Walk speed slow / normal / fast | Visibly different traversal time, no velocity jump on change |
 | M-07 **[M]** | Stationary mode | Never moves; sprite still animates on agent activity |
 | M-08 **[M]** | Two pets meet on the dock | They pass through each other, no bouncing off |
 | M-09 **[M]** | Second display / display picker | Pet moves to the chosen screen and stays |
+| M-10 **[A]** | A Dock whose size was never changed | Counts as its default size, so pets have room to walk |
+
+### The pets that are drawn live
+
+| ID | Case | Expected |
+|---|---|---|
+| L-01 **[A]** | Every pet in every act, in the notch and on the desktop | Never cut off, never blinks out |
+| L-02 **[A]** | One act after another, at any moment | No setting jumps from one picture to the next |
+| L-03 **[A]** | Shader and app | The same settings in the same order |
+| L-04 **[A]** | A stranger's pet that happens to be called Pip | Keeps its own pictures |
+| L-05 **[M]** | Move the pointer near a pet, swipe along the row, open the notch | It looks, leans, and flies to its place without a cut |
+| L-06 **[M]** | Pick one up, shake it, let go, throw it at a wall | Dangles with no shadow under it, swings after your hand, gives way where it hits |
 
 ## 4. Throw physics
 

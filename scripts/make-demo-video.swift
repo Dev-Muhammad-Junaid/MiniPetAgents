@@ -1,12 +1,14 @@
-// Joins the parts filmed by `--film-tour` and draws what is around the notch:
-// a desktop, a pointer and a line of explanation. Needs ffmpeg.
+// Joins the parts filmed by `--film-tour` and draws what is around the notch: a
+// desktop, a pointer, a line of explanation and the last card. Run it through
+// scripts/make-demo.sh, which films the parts first.
 //
-//   swiftc -O scripts/make-demo-video.swift -o /tmp/demo
-//   /tmp/demo <frames folder> "<path>/Mini Pet Agents.app" out.mp4
+//     demo <frames folder> "<path>/Mini Pet Agents.app" out.mp4
+//     demo <frames folder> "<path>/Mini Pet Agents.app" out.png 36.5 37 38     a few moments, to look at
 import AppKit
+import SwiftUI
 
 let args = CommandLine.arguments
-guard args.count == 4 else { print("usage: demo <frames> <app> <out.mp4>"); exit(1) }
+guard args.count > 3 else { print("usage: demo <frames> <app> <out.mp4>"); exit(1) }
 let folder = URL(fileURLWithPath: args[1]), resources = args[2] + "/Contents/Resources/"
 let fps = 60.0, length = 39.6, filmed = 36.4, W = 1920, H = 1080
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -81,12 +83,30 @@ let backdrop: CGImage = {
     write("9:41", 13, .regular, 912, 8, alpha: 0.95, centred: false, in: c)
     return c.makeImage()!
 }()
-let icon: CGImage = {                                                    // the way macOS draws it
-    var size = CGRect(x: 0, y: 0, width: 512, height: 512)
-    return NSWorkspace.shared.icon(forFile: (args[2] as NSString).standardizingPath).cgImage(forProposedRect: &size, context: nil, hints: nil)!
-}()
-let waves = ["pip", "moss", "ember", "iris", "bolt"].map {
-    NSImage(contentsOfFile: resources + "StarterPets/\($0)/smooth/waving.webp")!.cgImage(forProposedRect: nil, context: nil, hints: nil)!
+// The last card. Frames are drawn out of order, so what everybody does is worked out first.
+let card = 36.0, gpu = MTLCreateSystemDefaultDevice()!, turn = NSLock()
+let shader = try String(contentsOfFile: resources + "Pets.msl", encoding: .utf8)
+let petPainter = try PuppetRenderer(source: shader, device: gpu)
+let logoPainter = try PuppetRenderer(source: shader + String(contentsOfFile: "scripts/pets/icon.msl", encoding: .utf8), device: gpu, painter: "logo")
+let farewell: [[Pose]] = LivePet.allCases.enumerated().map { i, who in
+    var pet = Puppet(who, seed: UInt64(i + 2)), plan: [(Double, Act)] = [(0.95 + 0.12 * Double(i), .hop), (1.75 + 0.12 * Double(i), .wave)]
+    return (0...Int((length - card) * fps)).map { n in
+        if let next = plan.first, Double(n) / fps >= next.0 { pet.perform(next.1); plan.removeFirst() }
+        pet.step(Float(1 / fps))
+        return pet.pose
+    }
+}
+/// The icon wakes up: the notch comes down, opens its eyes and looks along the pets. `s` is seconds.
+@Sendable func waking(_ s: Double) -> Pose {
+    func soft(_ from: Double, _ to: Double) -> Double { let x = min(max((s - from) / (to - from), 0), 1); return x * x * (3 - 2 * x) }
+    var p = Pose()
+    let fall = s <= 0 ? 1 : exp(-6.5 * s) * cos(12 * s), open = soft(0.40, 0.54) * (1 - soft(2.90, 2.96) + soft(2.99, 3.09)), down = soft(1.00, 1.20) * (1 - soft(2.45, 2.70))
+    p.moveY = Float(fall > 0 ? fall : 0.45 * fall)
+    p.openL = Float(open); p.openR = p.openL
+    p.big = Float(1 + 0.14 * soft(0.46, 0.56) * (1 - soft(0.60, 0.95)))
+    p.nod = Float(-0.34 * down); p.turn = Float(down * (-0.20 + 0.40 * soft(1.30, 2.30)))
+    p.swing = Float(1.1 * exp(-2.4 * max(s - 0.1, 0)) * sin(10 * max(s - 0.1, 0)) + 0.16 * sin(2.6 * s))
+    return p
 }
 let shots = try FileManager.default.contentsOfDirectory(atPath: folder.path).compactMap { n in Int(n.dropLast(4)).map { ($0, n) } }.sorted { $0.0 < $1.0 }
 
@@ -187,22 +207,49 @@ func frame(_ t: Double) -> Data {
         c.drawPath(using: .fillStroke)
         c.restoreGState()
     }
-    if t > 36.0 {
-        let a = CGFloat(min(1, (t - 36.0) / 0.5))
-        c.setFillColor(CGColor(gray: 0.03, alpha: 0.7 * a))
+    if t > card {
+        let a = CGFloat(min(1, (t - card) / 0.5)), side: CGFloat = 132, box = CGRect(x: 480 - side / 2, y: 62, width: side, height: side)
+        c.setFillColor(CGColor(gray: 0.03, alpha: 0.72 * a))
         c.fill(CGRect(x: 0, y: 0, width: 960, height: 540))
+        var logo = waking(t - card - 0.35)
+        logo.w = Float(side * 2); logo.h = logo.w
+        let pets = farewell.map { PetFit.window.pose($0[min(Int((t - card) * fps), $0.count - 1)], height: 116, in: CGSize(width: 232, height: 232), scale: 2) }
+        // One at a time: they share a sheet of paper.
+        let (mark, crowd) = turn.withLock { (logoPainter.picture(logo)!, pets.map { petPainter.picture($0)! }) }
         c.saveGState()
         c.setAlpha(a)
-        c.put(icon, CGRect(x: 432, y: 84, width: 96, height: 96))
-        for (i, wave) in waves.enumerated() {
-            let cell = wave.cropping(to: CGRect(x: (Int(t * 20) + i * 4) % (wave.width / 192) * 192, y: 0, width: 192, height: 208))!
-            c.put(cell, CGRect(x: 480 - 230 + CGFloat(i) * 92, y: 318, width: 92, height: 99.7))
-        }
+        let shape = Path(roundedRect: box, cornerRadius: side * 0.255, style: .continuous).cgPath
+        c.saveGState()
+        c.setShadow(offset: CGSize(width: 0, height: -10), blur: 34, color: CGColor(gray: 0, alpha: 0.55))
+        c.addPath(shape)
+        c.setFillColor(CGColor(gray: 0, alpha: 1))
+        c.fillPath()
         c.restoreGState()
-        write("Mini Pet Agents", 34, .bold, 480, 196, alpha: a, in: c)
-        write("Free and open source, for the agents you already use", 17, .medium, 480, 246, alpha: 0.8 * a, in: c)
+        c.saveGState()
+        c.addPath(shape)
+        c.clip()
+        c.put(mark, box)
+        c.restoreGState()
+        for (i, pet) in crowd.enumerated() { c.put(pet, CGRect(x: 422 + CGFloat(i - 2) * 104, y: 316, width: 116, height: 116)) }
+        c.restoreGState()
+        write("Mini Pet Agents", 34, .bold, 480, 212, alpha: a, in: c)
+        write("Free and open source, for the agents you already use", 17, .medium, 480, 260, alpha: 0.8 * a, in: c)
     }
     return Data(bytes: c.data!, count: W * H * 4)
+}
+
+if args[3].hasSuffix(".png") {
+    let times = args.dropFirst(4).compactMap(Double.init), rows = (times.count + 1) / 2
+    let sheet = CGContext(data: nil, width: W, height: rows * H / 2, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    for (i, t) in times.enumerated() {
+        let image = CGImage(width: W, height: H, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: W * 4, space: space,
+                            bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue),
+                            provider: CGDataProvider(data: frame(t) as CFData)!, decode: nil, shouldInterpolate: true, intent: .defaultIntent)!
+        sheet.draw(image, in: CGRect(x: i % 2 * W / 2, y: (rows - 1 - i / 2) * H / 2, width: W / 2, height: H / 2))
+    }
+    let file = CGImageDestinationCreateWithURL(URL(fileURLWithPath: args[3]) as CFURL, "public.png" as CFString, 1, nil)!
+    CGImageDestinationAddImage(file, sheet.makeImage()!, nil)
+    exit(CGImageDestinationFinalize(file) ? 0 : 1)
 }
 
 let silent = args[3] + ".silent.mp4"

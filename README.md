@@ -15,8 +15,8 @@ Free, open source, and nothing leaves your Mac except what you ask your agents.
 ## What it does
 
 Mini Pet Agents gives the coding agents on your Mac a place to live: the notch.
-Each agent is a small animated pet. It runs while it works, raises a hand when
-it needs you, and shows a tick when it is done.
+Each agent is a small animated pet. It gets busy while it works, raises a hand
+when it needs you, and jumps for joy when it is done.
 
 ![A Claude session from Terminal, shown in the notch](docs/notch-session.png)
 
@@ -82,13 +82,21 @@ the agents on your Mac and gives each one a pet.
 
 ![Pip, Moss, Ember, Iris and Bolt](docs/pets.png)
 
-Pip, Moss, Ember, Iris and Bolt were made for this app. They are small 3D models
-written as [code](scripts/pets/pets.metal) and lit like toys in a photo studio.
-Change a colour, a pose or a hat there, and a script makes every frame again:
+Pip, Moss, Ember, Iris and Bolt were made for this app. Each is one shape, one
+material and two eyes, and the app draws them live instead of playing pictures.
+So they are sharp at any size, follow your pointer, lean into a swipe, dangle
+when you pick them up, and go from one mood to the next without a cut.
+
+How they look is in [Pets.msl](app/MiniPetAgents/Pets.msl), and how they move is
+in [Puppet.swift](app/MiniPetAgents/Puppet.swift). To see a change without
+starting the app, film it:
 
 ```bash
-scripts/make-pets.sh iris
+scripts/make-pets.sh film moss.png moss "rest>work@0.4>done@1.5"
 ```
+
+`scripts/make-pets.sh` on its own makes their sprite sheets, for Codex and other
+apps that show petdex pets, and the app's icon. All of it needs only Xcode.
 
 Press **+** in the notch to add them, or to search the thousands of pets on
 [petdex](https://petdex.dev). Those belong to the people who made them and are
@@ -126,7 +134,8 @@ in [the test plan](docs/TEST-PLAN.md).
 | Sessions from elsewhere | `SessionWatcher`, `HookServer`, `ClaudePlugin/` |
 | Talking to each agent | `ClaudeSession`, `CodexSession`, `CopilotSession`, `CursorSession`, `PetConversation` |
 | Pets on the desktop | `WalkerCharacter`, `PlacementMode`, `BehaviorPlanner` |
-| Pets and sprites | `PetLibrary`, `PetPack`, `SpriteView`, `AddPetWindow`, `Petdex`, `StarterPets/` |
+| Pets that are drawn live | `Pets.msl`, `Puppet`, `PuppetRenderer`, `PuppetStage` |
+| Pets from petdex | `PetLibrary`, `PetPack`, `SpriteView`, `AddPetWindow`, `Petdex` |
 | Settings, menu, first launch | `SettingsWindow`, `MenuBar`, `Welcome` |
 
 ## Known gaps
@@ -144,7 +153,7 @@ in [the test plan](docs/TEST-PLAN.md).
 MIT — see [LICENSE](LICENSE).
 
 This project's architecture and its AI CLI session layer derive from
-**LilAgents** by Ryan Stephen (MIT). The five bundled pets were drawn
-for this app; other sprite packs belong to their petdex authors and are fetched
-at runtime, never bundled. Full attributions are
-in [NOTICE.md](NOTICE.md).
+**LilAgents** by Ryan Stephen (MIT). The five bundled pets were drawn for this
+app, with [Bloub](https://github.com/meowsora/bloub) as the example of how alive
+one shape with two eyes can be. Other pets belong to their petdex authors and are
+fetched at runtime, never bundled. Full attributions are in [NOTICE.md](NOTICE.md).
