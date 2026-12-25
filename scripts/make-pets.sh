@@ -12,9 +12,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 PETS=app/MiniPetAgents/StarterPets
 ART=app/MiniPetAgents/Assets.xcassets
+ICON=app/MiniPetAgents/AppIcon.icon
 WORK=$(mktemp -d)
 trap 'rm -rf "${WORK:?}"' EXIT
-for tool in studio icon menubar; do swiftc -O "scripts/pets/$tool.swift" -o "$WORK/$tool"; done
+for tool in studio menubar; do swiftc -O "scripts/pets/$tool.swift" -o "$WORK/$tool"; done
 studio() { "$WORK/studio" scripts/pets/pets.metal "$@"; }
 
 pet() {
@@ -29,21 +30,15 @@ pet() {
     cp "$WORK/pets/$1/smooth"/*.webp "$WORK/pets/$1/smooth/pet.json" "$PETS/$1/smooth/"
 }
 
-# Iris, looking up at the notch. The smallest sizes come closer, or the face would
-# be a handful of pixels.
-close_up() { studio shot "$WORK/$1.png" 1024 96 scene=2 pet=3 hue=2 e2=0 e6=-0.25 mouth=1 roll=0.09 gazeX=-0.30 gazeY=0.80 camPitch=0 camY=1.1 fov=11.4 "${@:2}"; }
+# Iris, looking up at the notch. The icon is layered: the notch, the cat and the
+# ground are pictures of their own, so macOS can show it by day, at night, tinted
+# or clear. AppIcon.icon/icon.json says what goes where, and opens in Icon Composer.
 app_icon() {
-    close_up large scale=1.03 moveX=0.02 moveY=-0.11
-    close_up small scale=1.26 moveX=0.03 moveY=-0.62
-    close_up tiny scale=1.62 moveX=-0.03 moveY=-1.02 roll=0 gazeX=0
-    for size in 16 32 128 256 512; do
-        for scale in 1 2; do
-            pixels=$((size * scale)); suffix=""; from=large
-            [ "$scale" = 2 ] && suffix="@2x"
-            [ "$pixels" -le 32 ] && from=small
-            [ "$pixels" -le 16 ] && from=tiny
-            "$WORK/icon" "$WORK/$from.png" "$ART/AppIcon.appiconset/icon_${size}x${size}${suffix}.png" "$pixels"
-        done
+    look=(scene=2 pet=3 e2=0 e6=-0.25 mouth=1 roll=0.09 gazeX=-0.30 gazeY=0.80 scale=0.98 moveX=0.02 moveY=-0.09 notchW=0.56 camPitch=0 camY=1.1 fov=11.4)
+    for part in "notch layer=2 hue=2" "cat layer=1 hue=2" "day layer=3 hue=2" "night layer=3 hue=6"; do
+        read -r name settings <<< "$part"
+        # shellcheck disable=SC2086 — the settings are separate words
+        studio shot "$ICON/Assets/$name.png" 1024 96 "${look[@]}" $settings
     done
     "$WORK/menubar" "$ART/MenuBarIcon.imageset"
 }

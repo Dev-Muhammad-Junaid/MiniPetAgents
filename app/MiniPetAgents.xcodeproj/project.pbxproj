@@ -36,6 +36,7 @@
 		A1000001000000000000004A /* ActivityStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000002000000000000004A /* ActivityStore.swift */; };
 		A10000010000000000000048 /* NotchCommandCentre.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000048 /* NotchCommandCentre.swift */; };
 		A10000010000000000000005 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000007 /* Assets.xcassets */; };
+		A1000001000000000000AC01 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = A1000002000000000000AC01 /* AppIcon.icon */; };
 		A10000010000000000000010 /* Sounds in Resources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000010 /* Sounds */; };
 		A1000001000000000000F001 /* StarterPets in Resources */ = {isa = PBXBuildFile; fileRef = A1000002000000000000F001 /* StarterPets */; };
 		A1000001000000000000F002 /* ClaudePlugin in Resources */ = {isa = PBXBuildFile; fileRef = A1000002000000000000F002 /* ClaudePlugin */; };
@@ -96,6 +97,7 @@
 		A10000020000000000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A10000020000000000000004 /* MiniPetAgents.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MiniPetAgents.entitlements; sourceTree = "<group>"; };
 		A10000020000000000000007 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A1000002000000000000AC01 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		A10000020000000000000010 /* Sounds */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Sounds; sourceTree = "<group>"; };
 		A1000002000000000000F001 /* StarterPets */ = {isa = PBXFileReference; lastKnownFileType = folder; path = StarterPets; sourceTree = "<group>"; };
 		A1000002000000000000F002 /* ClaudePlugin */ = {isa = PBXFileReference; lastKnownFileType = folder; path = ClaudePlugin; sourceTree = "<group>"; };
@@ -198,6 +200,7 @@
 				A10000020000000000000037 /* ChatAttachment.swift */,
 				A10000020000000000000023 /* TerminalView.swift */,
 				A10000020000000000000007 /* Assets.xcassets */,
+				A1000002000000000000AC01 /* AppIcon.icon */,
 				A10000020000000000000010 /* Sounds */,
 				A1000002000000000000F001 /* StarterPets */,
 				A1000002000000000000F002 /* ClaudePlugin */,
@@ -280,6 +283,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000010000000000000005 /* Assets.xcassets in Resources */,
+				A1000001000000000000AC01 /* AppIcon.icon in Resources */,
 				A10000010000000000000010 /* Sounds in Resources */,
 				A1000001000000000000F001 /* StarterPets in Resources */,
 				A1000001000000000000F002 /* ClaudePlugin in Resources */,

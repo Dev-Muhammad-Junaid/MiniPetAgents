@@ -11,8 +11,8 @@ import Metal
 /// Everything that can be set about a picture, in the order pets.metal expects.
 let names = ["pet", "scene", "w", "h", "ox", "oy", "s0", "sn", "camX", "camY", "camZ", "camDist", "fov", "camYaw", "camPitch",
              "moveX", "moveY", "sqX", "sqY", "lean", "yaw", "roll", "eye", "open", "gazeX", "gazeY", "mouth", "blush",
-             "fLx", "fLy", "fLz", "fRx", "fRy", "fRz", "armL", "armR", "e1", "e2", "e3", "e4", "e5", "e6", "prop", "glow", "time", "hue", "scale", "droop", "gloom", "badge", "badgeS", "drop"]
-let defaults: [String: Float] = ["camY": 1.08, "camDist": 11, "fov": 13.6, "camPitch": 0.10, "sqX": 1, "sqY": 1, "open": 1, "blush": 1, "scale": 1, "badgeS": 1, "e2": 1]
+             "fLx", "fLy", "fLz", "fRx", "fRy", "fRz", "armL", "armR", "e1", "e2", "e3", "e4", "e5", "e6", "prop", "glow", "time", "hue", "scale", "droop", "gloom", "badge", "badgeS", "drop", "layer", "notchW"]
+let defaults: [String: Float] = ["camY": 1.08, "camDist": 11, "fov": 13.6, "camPitch": 0.10, "sqX": 1, "sqY": 1, "open": 1, "blush": 1, "scale": 1, "badgeS": 1, "e2": 1, "notchW": 0.74]
 
 let device = MTLCreateSystemDefaultDevice()!, queue = device.makeCommandQueue()!
 let args = CommandLine.arguments
@@ -105,7 +105,8 @@ func pose(_ pet: Int, _ state: String, _ t: Float) -> [String: Float] {
         loose(osc(1)); let left = pet == 3; p[left ? "armL" : "armR"] = 0.82 + 0.18 * osc(2); p["roll"] = (0.05 + 0.02 * osc(1)) * (left ? -1 : 1); p["mouth"] = 2; squash(1 + 0.014 * osc(2)); p["moveY"] = float * 0.06
     case "jumping":
         let u = min(max((t - 0.20) / 0.60, 0), 1), air = sin(.pi * u)
-        loose(0, droop: u > 0 && u < 1 ? -0.25 * cos(.pi * u) : 0); p["moveY"] = 0.24 * 4 * u * (1 - u) + float * 0.05
+        loose(0, droop: u > 0 && u < 1 ? -0.25 * cos(.pi * u) : 0); let height: Float = [0.15, 0.24, 0.15, 0.36, 0.14][pet]       // the tall ones would leave the frame
+        p["moveY"] = height * 4 * u * (1 - u) + float * 0.05
         squash(1 - 0.17 * bump(0.11, 0.11) + 0.07 * air - 0.15 * bump(0.90, 0.10))
         p["armL"] = 0.95 * air; p["armR"] = 0.95 * air; p["mouth"] = 2; if u > 0.25 && u < 0.80 { p["eye"] = 1 }
         p["fLy"] = -0.05 * air; p["fRy"] = -0.05 * air
@@ -177,6 +178,7 @@ case "family":
 default:
     var p: [String: Float] = [:]
     for pair in args.dropFirst(6) { let k = pair.split(separator: "="); p[String(k[0])] = Float(k[1])! }
-    save(render(Int(args[4])!, Int(args[4])!, Int(args[5])!, p), args[3])
+    let n = Int(args[4])!, c = CGContext(data: nil, width: n, height: n, bitsPerComponent: 8, bytesPerRow: 0, space: srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    c.draw(render(n, n, Int(args[5])!, p), in: CGRect(x: 0, y: 0, width: n, height: n)); save(c.makeImage()!, args[3])
 }
 print(String(format: "%.1f s", Date().timeIntervalSince(began)))

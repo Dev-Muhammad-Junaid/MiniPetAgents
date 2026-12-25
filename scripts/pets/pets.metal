@@ -224,7 +224,7 @@ static float map(float3 p, constant float *u, thread int &id) {
         }
         if (U(e4) > 0.5) { float3 q = float3(abs(p.x) - 0.30, p.y - 0.70, p.z - 0.30); b = smin(b, ball(q, float3(0.17, 0.13, 0.22)), 0.06); }
     } else {
-        b = rbox(p - float3(0, 2.42, U(e6)), float3(0.74, 0.46, 0.34), 0.20);
+        b = rbox(p - float3(0, 2.42, U(e6)), float3(U(notchW), 0.46, 0.34), 0.20);
         int i; float f = figure(p, u, i); if (f < d) { d = f; id = i; }
     }
     if (b * 0.9 < d) { d = b * 0.9; id = NOTCH; }
@@ -375,13 +375,13 @@ static float open(float3 p, float3 n, constant float *u) {
     float o = 0, w = 1; for (int i = 1; i <= 5; i++) { float h = 0.02 + 0.085 * i; o += (h - dist(p + n * h, u)) * w; w *= 0.72; } return saturate(1.0 - 1.15 * o);
 }
 static float3 ground(float3 p, constant float *u) {
-    int k = int(U(hue)); float g = saturate(p.y / 2.2 + 0.10 * p.x); float3 a, b, c;
+    int k = int(U(hue)) % 4; float g = saturate(p.y / 2.2 + 0.10 * p.x); float3 a, b, c;
     if (k == 0) { a = hex(0xFF3D77); b = hex(0xFF7A3C); c = hex(0xFFC24A); }            // sunrise
     else if (k == 1) { a = hex(0x3B1FD6); b = hex(0x7A3CFF); c = hex(0xC05BFF); }        // violet
     else if (k == 2) { a = hex(0x5FE34A); b = hex(0x9BF04E); c = hex(0xD6FA63); }        // lime
     else { a = hex(0x0B49E8); b = hex(0x2F8BFF); c = hex(0x6FD0FF); }                    // sky
     float3 x = blend(blend(a, b, smoothstep(0.0, 0.55, g)), c, smoothstep(0.45, 1.05, g));
-    return x;
+    return U(hue) < 4 ? x : blend(blend(x, a, 0.65), hex(0x05070A), 0.68);                 // 4 and up: the same, at night
 }
 static float3 shade(float3 p, float3 rd, constant float *u) {
     int id; map(p, u, id); float3 n = normalAt(p, u), q = local(p, u); Skin s;
@@ -451,8 +451,10 @@ kernel void render(constant float *u [[buffer(0)]], device float4 *out [[buffer(
         float n = U(s0) + i + 0.5; float2 j = fract(float2(n * 0.7548776662, n * 0.5698402910));
         float2 s = (float2(px) + j - size * 0.5) / (size.y * 0.5); float3 rd = normalize(right * s.x * k - up * s.y * k - back);
         float t = U(camDist) - 2.6; bool hit = false;
-        for (int m = 0; m < 160 && t < U(camDist) + 4.5; m++) { float d = dist(eye + rd * t, u); if (d < 0.0007) { hit = true; break; } t += d; }
+        if (U(layer) == 3) { t = (-1.25 - eye.z) / rd.z; hit = true; }                                          // the ground, as if nothing stood before it
+        for (int m = 0; !hit && m < 160 && t < U(camDist) + 4.5; m++) { float d = dist(eye + rd * t, u); if (d < 0.0007) { hit = true; break; } t += d; }
         if (!hit) continue;
+        if (U(layer) == 1 || U(layer) == 2) { int part; map(eye + rd * t, u, part); if (part == WALL || (part == NOTCH) != (U(layer) == 2)) continue; }
         float3 c = film(shade(eye + rd * t, rd, u)); float g = fract(sin(dot(float2(px) + j, float2(12.9898, 78.233))) * 43758.5453) - 0.5;
         sum += float4(c * (1.0 + g * 0.03), 1);
     }

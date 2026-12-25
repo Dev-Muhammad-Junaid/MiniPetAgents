@@ -95,7 +95,8 @@ to a large share of users.
 ## 4. Identity
 
 - **Mark.** Iris the cat, looking up at the notch. It says both halves of the
-  product at once: a pet, and where it lives. The same head with two eyes is the
+  product at once: a pet, and where it lives. The icon is layered, so macOS can
+  show it by day, at night, tinted or clear. The same head with two eyes is the
   menu bar mark. (The first mark was an orb with two eyes. It was the idle state
   of the notch, but nobody who had not seen the app could tell what it was.)
 - **Palette.** One neutral base (near-black, slightly warm) plus a status set:

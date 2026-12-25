@@ -1,0 +1,43 @@
+{
+  "fill-specializations" : [
+    { "value" : { "solid" : "srgb:0.60,0.92,0.32,1.00" } },
+    { "appearance" : "dark", "value" : { "solid" : "srgb:0.07,0.20,0.08,1.00" } }
+  ],
+  "groups" : [
+    {
+      "layers" : [ { "glass" : false, "image-name" : "notch.png", "name" : "Notch" } ],
+      "name" : "Notch",
+      "shadow" : { "kind" : "none", "opacity" : 0.5 },
+      "specular" : false,
+      "translucency" : { "enabled" : false, "value" : 0.5 }
+    },
+    {
+      "layers" : [ { "glass" : false, "image-name" : "cat.png", "name" : "Iris" } ],
+      "name" : "Iris",
+      "shadow" : { "kind" : "none", "opacity" : 0.5 },
+      "specular" : false,
+      "translucency" : { "enabled" : false, "value" : 0.5 }
+    },
+    {
+      "layers" : [
+        {
+          "glass" : false,
+          "hidden-specializations" : [ { "appearance" : "dark", "value" : true }, { "appearance" : "tinted", "value" : true } ],
+          "image-name" : "day.png",
+          "name" : "Day"
+        },
+        {
+          "glass" : false,
+          "hidden-specializations" : [ { "value" : true }, { "appearance" : "dark", "value" : false }, { "appearance" : "tinted", "value" : true } ],
+          "image-name" : "night.png",
+          "name" : "Night"
+        }
+      ],
+      "name" : "Ground",
+      "shadow" : { "kind" : "none", "opacity" : 0.5 },
+      "specular" : false,
+      "translucency" : { "enabled" : false, "value" : 0.5 }
+    }
+  ],
+  "supported-platforms" : { "squares" : [ "macOS" ] }
+}
