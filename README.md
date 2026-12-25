@@ -31,7 +31,7 @@ when it needs you, and jumps for joy when it is done.
 | **Activity** | What ran, how long it took and what it cost, across all of them. |
 | **Out of the way** | Closed, it is just your notch, and clicks go straight through. |
 
-![A pet asking before it runs a command](docs/notch-asking.png)
+![A pet asking before it changes a file, with the change itself](docs/notch-asking.png)
 
 ## Using it
 

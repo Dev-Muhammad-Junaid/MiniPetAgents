@@ -14,7 +14,7 @@ sample=(-petsFolder "$PWD/app/MiniPetAgents/StarterPets" -app.notchDemoMode YES)
 
 "$APP" --snapshot-notch "$WORK/stills" "${sample[@]}" | tail -1
 magick "$WORK/stills/22-elsewhere.png" -resize 1400x docs/notch-session.png
-magick "$WORK/stills/06-asking.png" -resize 1400x docs/notch-asking.png
+magick "$WORK/stills/25-asking-change.png" -resize 1400x docs/notch-asking.png
 
 "$APP" --film-notch "$WORK/film" "${sample[@]}" | tail -1
 python3 -I - "$WORK" <<'PY'
