@@ -2,7 +2,7 @@ import Foundation
 import AppKit
 
 /// One installed pet on disk. Lazily loads its `PetPack` on demand so the
-/// gallery can list hundreds without parsing every spritesheet up front.
+/// list can hold hundreds without parsing every spritesheet up front.
 final class InstalledPet {
     let slug: String
     let folderURL: URL
@@ -98,6 +98,20 @@ final class PetLibrary {
         if let other = UserDefaults.standard.string(forKey: "petsFolder") { return URL(fileURLWithPath: other, isDirectory: true) }
         let home = FileManager.default.homeDirectoryForCurrentUser
         return home.appendingPathComponent(".codex/pets", isDirectory: true)
+    }
+
+    /// Copies a pet in beside the others. One that is already there under the same
+    /// name is left alone: it may be someone's own. The copy gets a hidden name
+    /// until it is complete, because this folder is watched and half a pet would
+    /// be found otherwise.
+    static func add(_ folder: URL, as slug: String, to root: URL = rootURL) throws {
+        let files = FileManager.default, home = root.appendingPathComponent(slug, isDirectory: true)
+        guard !files.fileExists(atPath: home.path) else { return }
+        try files.createDirectory(at: root, withIntermediateDirectories: true)
+        let fresh = root.appendingPathComponent(".adding-" + slug, isDirectory: true)
+        try? files.removeItem(at: fresh)
+        try files.copyItem(at: folder, to: fresh)
+        try files.moveItem(at: fresh, to: home)
     }
 
     /// Delete the pet's folder and clean up its UserDefaults. The caller is

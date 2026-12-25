@@ -67,7 +67,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(.sectionHeader(title: "Pets"))
         for pet in pets { menu.addItem(row(for: pet, controller: controller)) }
-        menu.addItem(MenuAction("Add a Pet…", symbol: "plus") { PetGalleryWindowController.shared.show() })
+        menu.addItem(MenuAction("Add a Pet…", symbol: "plus") { AddPetWindowController.shared.show() })
 
         menu.addItem(.separator())
         menu.addItem(MenuAction("Settings…", key: ",") { SettingsWindowController.shared.show() })

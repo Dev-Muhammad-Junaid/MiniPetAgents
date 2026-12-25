@@ -101,6 +101,26 @@ enum NotchSnapshots {
         }
     }
 
+    /// The window where pets are added: as it opens, and with a search in it.
+    /// Uses petdex.dev for real, so it is not part of `run`.
+    @MainActor
+    static func addPet(searching word: String, into folder: URL) async -> Bool {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let first = AddPetWindowController.window(for: AddPetView()), second = AddPetWindowController.window(for: AddPetView(search: word))
+        for (i, w) in [first, second].enumerated() {
+            w.setFrameOrigin(NSPoint(x: 9_000 + i * 900, y: 0))
+            w.orderFrontRegardless()
+        }
+        // Until every pet on the first page has arrived, or half a minute.
+        let wanted = Petdex.search(word, in: Petdex.shared.pets).prefix(10).map(\.preview) + Welcome.starters
+        for _ in 0..<120 where !wanted.allSatisfy({ SpriteCache.shared.strip(slug: $0, state: .idle) != nil }) {
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        try? await Task.sleep(for: .milliseconds(600))
+        let done = [write(first, to: folder.appendingPathComponent("40-add-a-pet.png")), write(second, to: folder.appendingPathComponent("41-add-a-pet-search.png"))]
+        return done.allSatisfy { $0 }
+    }
+
     // MARK: Filmstrip
 
     private static var centre: NotchCommandCentre?

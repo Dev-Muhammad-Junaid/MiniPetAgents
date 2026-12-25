@@ -15,7 +15,7 @@ No development team is committed, so it builds signed-to-run-locally. Don't
 commit your team ID back — if Xcode adds `DEVELOPMENT_TEAM` to
 `project.pbxproj`, drop that line before pushing.
 
-You'll want at least one pet installed (**Pet Gallery…** in the menubar) and at
+You'll want at least one pet installed (**Add a Pet…** in the menu bar) and at
 least one AI CLI on your `PATH` to exercise anything meaningful.
 
 ## Verifying a change

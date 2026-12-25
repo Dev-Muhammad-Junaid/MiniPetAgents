@@ -163,6 +163,7 @@ enum FeatureSelfTest {
         preferences()
         matchers()
         brokenPacks()
+        petdex()
         missingBinaries()
         activityFeed()
         AdapterSelfTest.run(expect: expect, section: section)
@@ -255,7 +256,8 @@ enum FeatureSelfTest {
 
     private static func preferences() {
         section("preferences")
-        let slug = "selftest-pet"
+        // Its own name for each run, so two at once do not disturb each other.
+        let slug = "selftest-pet-\(ProcessInfo.processInfo.processIdentifier)"
         let before = PetLibrary.preferredPlacement(for: slug)
 
         for mode in PlacementMode.allCases {
@@ -355,6 +357,68 @@ enum FeatureSelfTest {
         expect(nosy?.strip == "secret.png", "a pet can only name pictures in its own folder")
         expect(PetPack.load(from: root.appendingPathComponent("does-not-exist")) == nil,
                "a missing directory is skipped")
+    }
+
+    /// Pets come from strangers, so what petdex sends is looked at twice: the
+    /// list before it is shown, and the files before they join the others.
+    private static func petdex() {
+        section("pets from petdex")
+        func entry(_ slug: String, _ name: String, on host: String = "assets.petdex.dev") -> [String: Any] {
+            ["slug": slug, "displayName": name, "submittedBy": " Ana ", "spritesheetUrl": "https://\(host)/pets/x/sprite.webp",
+             "petJsonUrl": "https://\(host)/pets/x/petjson.json"]
+        }
+        let list: [String: Any] = ["pets": [
+            entry("cat-1", "Cat"), entry("catalog", "Catalog Foot"), entry("bobcat", "Bobcat"), entry("big-cat", "Big Cat"), entry("pinata", "Piñata"),
+            entry("../evil", "Evil"), entry("..", "Evil"), entry(".hidden", "Hidden"), entry("a/b", "Path"), entry("elsewhere", "Elsewhere", on: "example.com"),
+            ["slug": "half", "displayName": "Half"]]]
+        let pets = (try? JSONSerialization.data(withJSONObject: list)).flatMap(Petdex.pets) ?? []
+        expect(pets.map(\.slug) == ["cat-1", "catalog", "bobcat", "big-cat", "pinata"], "only whole entries with a safe name, from petdex's own files")
+        expect(pets.first?.maker == "Ana", "and who shared it")
+        expect(Petdex.pets(from: Data("<html>".utf8)) == nil, "an error page is not a list")
+        expect(Petdex.search("cat", in: pets).map(\.slug) == ["cat-1", "catalog", "big-cat", "bobcat"], "the best match comes first")
+        expect(Petdex.search("PINATA", in: pets).map(\.slug) == ["pinata"], "capitals and accents make no difference")
+        expect(Petdex.search("cat big", in: pets).map(\.slug) == ["big-cat"], "words are found in any order")
+        expect(Petdex.search("  ", in: pets).isEmpty, "a blank search finds nothing")
+
+        let files = FileManager.default, room = files.temporaryDirectory.appendingPathComponent("mpa-petdex-\(UUID().uuidString)")
+        defer { try? files.removeItem(at: room) }
+        /// Eight cells across, and in each row a colour of its own.
+        func pet(_ name: String, rows: Int, info: String = "{}", cut: Bool = false) -> URL {
+            let folder = room.appendingPathComponent(name), sheet = folder.appendingPathComponent("spritesheet.png")
+            try? files.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? Data(info.utf8).write(to: folder.appendingPathComponent("pet.json"))
+            guard let c = CGContext(data: nil, width: 8 * 192, height: rows * 208, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return folder }
+            for row in 0..<rows {
+                c.setFillColor(CGColor(srgbRed: CGFloat(row) / 16, green: 0, blue: 0, alpha: 1))
+                c.fill(CGRect(x: 0, y: (rows - 1 - row) * 208, width: 8 * 192, height: 208))
+            }
+            if let image = c.makeImage(), let out = CGImageDestinationCreateWithURL(sheet as CFURL, "public.png" as CFString, 1, nil) {
+                CGImageDestinationAddImage(out, image, nil)
+                CGImageDestinationFinalize(out)
+            }
+            if cut, let whole = try? Data(contentsOf: sheet) { try? whole.prefix(60).write(to: sheet) }
+            return folder
+        }
+        /// The row a movement was cut from, told by its colour.
+        func row(_ state: PetState, of folder: URL) -> Int? {
+            guard let cell = PetPack.rows([state], from: folder)[state]?.frames.first, cell.height == 208 else { return nil }
+            return NSBitmapImageRep(cgImage: cell).colorAt(x: 96, y: 104).map { Int(($0.redComponent * 16).rounded()) }
+        }
+        expect(row(.running, of: pet("nine", rows: 9)) == 7, "a sheet of nine rows is cut into nine")
+        expect(row(.running, of: pet("eleven", rows: 11, info: "{\"spriteVersionNumber\":2}")) == 7, "a taller one into eleven")
+        expect(row(.running, of: pet("silent", rows: 11)) == 7, "even if its file doesn't say it is taller")
+        expect(Petdex.isPet(pet("whole", rows: 9)), "a whole pet is accepted")
+        expect(!Petdex.isPet(pet("cut", rows: 9, cut: true)), "a picture that stopped halfway is not")
+        expect(!Petdex.isPet(pet("words", rows: 9, info: "<html>")), "nor is a description that can't be read")
+        expect(!Petdex.isPet(room.appendingPathComponent("nobody")), "nor is nothing at all")
+
+        let home = room.appendingPathComponent("home"), first = pet("first", rows: 9, info: "{\"name\":\"First\"}"), second = pet("second", rows: 9, info: "{\"name\":\"Second\"}")
+        try? PetLibrary.add(first, as: "same", to: home)
+        try? PetLibrary.add(second, as: "same", to: home)
+        let kept = try? String(contentsOf: home.appendingPathComponent("same/pet.json"), encoding: .utf8)
+        expect(kept?.contains("First") == true, "adding a pet never replaces one with the same name")
+        expect((try? files.contentsOfDirectory(atPath: home.path)) == ["same"], "and leaves nothing half done behind")
     }
 
     /// E-02 — when a CLI isn't installed the user needs to be told which one
@@ -624,5 +688,47 @@ enum EdgeSelfTest {
         checks += 1
         if condition { print("    ok    \(description)") }
         else { failures += 1; print("    FAIL  \(description)") }
+    }
+}
+
+// MARK: - petdex, live
+
+/// `--self-test-petdex [word] [--pictures folder]` asks petdex.dev for real: the
+/// list, a search, one pet, and adding it to an empty folder. With a folder for
+/// pictures it also draws the window where pets are added, off screen.
+enum PetdexSelfTest {
+    static func run(word: String, pictures: URL?) {
+        setvbuf(stdout, nil, _IONBF, 0)
+        Task { @MainActor in
+            var failures = 0
+            func expect(_ ok: Bool, _ what: String) {
+                if !ok { failures += 1 }
+                print("    \(ok ? "ok  " : "FAIL")  \(what)")
+            }
+            print("  petdex.dev, live")
+            // Somebody who types fast searches again before the list is here.
+            let first = Task { await Petdex.shared.ask() }
+            await Task.yield()
+            await Petdex.shared.ask()
+            expect(Petdex.shared.stage == .ready, "the list arrives, with \(Petdex.shared.pets.count) pets, and a second search waits for it too")
+            await first.value
+            expect(Petdex.shared.stage == .ready && !Petdex.shared.pets.isEmpty, "and the first one changes nothing afterwards")
+            let found = Petdex.search(word, in: Petdex.shared.pets)
+            expect(!found.isEmpty, "\"\(word)\" finds \(found.count)")
+            if let pet = found.first {
+                let files = FileManager.default, home = files.temporaryDirectory.appendingPathComponent("mpa-petdex-\(UUID().uuidString)")
+                do {
+                    let folder = try await Petdex.shared.fetch(pet)
+                    expect((PetPack.load(from: folder)?.frames.count ?? 0) == PetState.allCases.count, "\(pet.name) arrives with every movement")
+                    try PetLibrary.add(folder, as: pet.slug, to: home)
+                    expect(try files.contentsOfDirectory(atPath: home.path) == [pet.slug], "and can be added")
+                } catch { expect(false, "\(pet.name): \(error.localizedDescription)") }
+                try? files.removeItem(at: home)
+            }
+            if let pictures { expect(await NotchSnapshots.addPet(searching: word, into: pictures), "the window is drawn") }
+            Petdex.shared.forgetPreviews()
+            print(failures == 0 ? "petdex works." : "\(failures) failed.")
+            exit(failures == 0 ? 0 : 1)
+        }
     }
 }

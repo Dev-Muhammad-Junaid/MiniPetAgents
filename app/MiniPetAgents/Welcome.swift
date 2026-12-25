@@ -18,16 +18,16 @@ enum Welcome {
         starters.filter { PetLibrary.shared.pet(slug: $0) == nil }
     }
 
-    /// Copies them next to any other petdex pets. A pet that is already there
-    /// under the same name is left alone: it may be someone's own.
     static func install(_ slugs: [String]) {
-        guard let folder else { return }
-        let files = FileManager.default, root = PetLibrary.rootURL
-        try? files.createDirectory(at: root, withIntermediateDirectories: true)
-        for slug in slugs where !files.fileExists(atPath: root.appendingPathComponent(slug).path) {
-            try? files.copyItem(at: folder.appendingPathComponent(slug), to: root.appendingPathComponent(slug))
-        }
+        for slug in slugs { if let folder = folder(of: slug) { try? PetLibrary.add(folder, as: slug) } }
         PetLibrary.shared.rescan()
+    }
+
+    /// What Pip, Moss and the others say about themselves.
+    static func about(_ slug: String) -> (name: String, line: String) {
+        guard let folder = folder(of: slug), let data = try? Data(contentsOf: folder.appendingPathComponent("pet.json")),
+              let info = try? PetMetadata.decode(from: data, slug: slug) else { return (slug.capitalized, "") }
+        return (info.displayName, info.about ?? "")
     }
 
     /// Who gets whom. With no agent installed yet there is still one pet, to

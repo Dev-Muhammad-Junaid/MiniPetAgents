@@ -8,12 +8,13 @@ Cheapest first:
 |---|---|---|
 | CLI contract | `./scripts/check-agents.py` | the arguments we pass are still accepted |
 | Session layer | `"…/Mini Pet Agents" --self-test-agents` | a real turn through the app's own session classes |
-| Feature logic | `"…/Mini Pet Agents" --self-test-features` | the notch, sessions, what each agent prints, sprite packs, preferences, damaged packs (292 checks) |
+| Feature logic | `"…/Mini Pet Agents" --self-test-features` | the notch, sessions, what each agent prints, sprite packs, pets from petdex, preferences, damaged packs (310 checks) |
 | Outside sessions | `"…/Mini Pet Agents" --self-test-sessions` | two real Claude sessions with the plugin: one command allowed, one refused |
+| petdex | `"…/Mini Pet Agents" --self-test-petdex [word]` | the real list, a search, one real pet, and adding it to an empty folder. `--pictures <folder>` also draws the window |
 | Edge cases | `"…/Mini Pet Agents" --self-test-edges` | killed CLI, busy state, stale working dir, cleanup (10 checks), with the first agent that is installed or `--provider <name>` |
 | Manual | this document | anything that needs a window, a sprite in motion or a pointer |
 
-All five are automated and gate a release (`RELEASING.md` step 0).
+All six are automated and gate a release (`RELEASING.md` step 0).
 The manual cases below are the ones no script can reach — if you only have ten
 minutes, run the **smoke** set.
 
@@ -40,16 +41,18 @@ Legend: **[A]** automated · **[M]** manual · **[S]** in the smoke set.
 | P-13 **[M]** | Attach a file, ask about it | Content reaches the agent |
 | P-14 **[M]** | Provider slash commands | Palette lists what the CLI advertised at init |
 
-## 2. Pets and the gallery
+## 2. Adding and keeping pets
 
 | ID | Case | Expected |
 |---|---|---|
-| G-01 **[M][S]** | Install a pet from the gallery | Downloads, appears in the list, preview renders |
-| G-02 **[M]** | Toggle Spawn on / off | Pet appears / disappears immediately |
-| G-03 **[M]** | Quit and relaunch | Spawned pets come back where they were |
+| G-01 **[A]** | Search petdex and fetch a pet | `--self-test-petdex` all green |
+| G-02 **[M][S]** | **+** in the notch, add an original and a pet from petdex, then **Show** | Both wave on hover and jump when added; **Show** opens the notch with that pet in front, or its chat if it is out on the desktop |
+| G-03 **[M]** | Quit and relaunch | Pets on the desktop come back where they were |
 | G-04 **[M]** | Delete a pet | Confirmation, then gone from disk and list |
 | G-05 **[M]** | Change size (per-pet and app default) | Sprite rescales, stays crisp (nearest-neighbour); prefs round-trip covered by **[A]** |
-| G-06 **[M]** | Install a second pet of the same slug | No duplicate row, no double spawn |
+| G-06 **[A]** | Add a pet whose name is already taken | The one that is there is never replaced |
+| G-07 **[A]** | A damaged download, or a list that points elsewhere | Refused, and nothing half done is left behind |
+| G-08 **[M]** | Search with the network off | Says so, and **Try again** works once it is back |
 
 ## 3. Placement and movement
 
@@ -119,7 +122,7 @@ running), E-09 (dock auto-hide), E-10 (display unplugged), E-11 (sleep/wake).
 ## Smoke set
 
 The ten-minute pass before tagging a release. Run both scripts, then:
-P-03, G-01, M-01, T-01, H-01, H-02. (M-02 and H-03 are automated now.)
+P-03, G-02, M-01, T-01, H-01, H-02. (M-02 and H-03 are automated now.)
 
 ## Not covered
 

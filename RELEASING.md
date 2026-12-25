@@ -17,6 +17,8 @@ APP="$(ls -dt ~/Library/Developer/Xcode/DerivedData/MiniPetAgents-*/Build/Produc
 "$APP" --self-test-features
 "$APP" --self-test-edges
 "$APP" --self-test-agents
+"$APP" --self-test-sessions
+"$APP" --self-test-petdex
 ```
 
 `ls -dt` matters: several DerivedData folders can exist and only the newest is

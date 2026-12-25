@@ -57,8 +57,8 @@
 		A10000010000000000000038 /* ChatAttachment.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000037 /* ChatAttachment.swift */; };
 		A10000010000000000000040 /* PetPack.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000040 /* PetPack.swift */; };
 		A10000010000000000000041 /* PetLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000041 /* PetLibrary.swift */; };
-		A10000010000000000000042 /* PetInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000042 /* PetInstaller.swift */; };
-		A10000010000000000000043 /* PetGalleryWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000043 /* PetGalleryWindow.swift */; };
+		A10000010000000000000042 /* Petdex.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000042 /* Petdex.swift */; };
+		A10000010000000000000043 /* AddPetWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000043 /* AddPetWindow.swift */; };
 		A10000010000000000000044 /* PlacementMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000044 /* PlacementMode.swift */; };
 		A10000010000000000000045 /* BroadcastComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000045 /* BroadcastComposer.swift */; };
 		A10000010000000000000046 /* BehaviorPlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000046 /* BehaviorPlanner.swift */; };
@@ -117,8 +117,8 @@
 		A10000020000000000000037 /* ChatAttachment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatAttachment.swift; sourceTree = "<group>"; };
 		A10000020000000000000040 /* PetPack.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PetPack.swift; sourceTree = "<group>"; };
 		A10000020000000000000041 /* PetLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PetLibrary.swift; sourceTree = "<group>"; };
-		A10000020000000000000042 /* PetInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PetInstaller.swift; sourceTree = "<group>"; };
-		A10000020000000000000043 /* PetGalleryWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PetGalleryWindow.swift; sourceTree = "<group>"; };
+		A10000020000000000000042 /* Petdex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Petdex.swift; sourceTree = "<group>"; };
+		A10000020000000000000043 /* AddPetWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddPetWindow.swift; sourceTree = "<group>"; };
 		A10000020000000000000044 /* PlacementMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlacementMode.swift; sourceTree = "<group>"; };
 		A10000020000000000000045 /* BroadcastComposer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BroadcastComposer.swift; sourceTree = "<group>"; };
 		A10000020000000000000046 /* BehaviorPlanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BehaviorPlanner.swift; sourceTree = "<group>"; };
@@ -181,8 +181,8 @@
 				A10000020000000000000024 /* WalkerCharacter.swift */,
 				A10000020000000000000040 /* PetPack.swift */,
 				A10000020000000000000041 /* PetLibrary.swift */,
-				A10000020000000000000042 /* PetInstaller.swift */,
-				A10000020000000000000043 /* PetGalleryWindow.swift */,
+				A10000020000000000000042 /* Petdex.swift */,
+				A10000020000000000000043 /* AddPetWindow.swift */,
 				A10000020000000000000044 /* PlacementMode.swift */,
 				A10000020000000000000045 /* BroadcastComposer.swift */,
 				A10000020000000000000046 /* BehaviorPlanner.swift */,
@@ -329,8 +329,8 @@
 				A10000010000000000000024 /* WalkerCharacter.swift in Sources */,
 				A10000010000000000000040 /* PetPack.swift in Sources */,
 				A10000010000000000000041 /* PetLibrary.swift in Sources */,
-				A10000010000000000000042 /* PetInstaller.swift in Sources */,
-				A10000010000000000000043 /* PetGalleryWindow.swift in Sources */,
+				A10000010000000000000042 /* Petdex.swift in Sources */,
+				A10000010000000000000043 /* AddPetWindow.swift in Sources */,
 				A10000010000000000000044 /* PlacementMode.swift in Sources */,
 				A10000010000000000000045 /* BroadcastComposer.swift in Sources */,
 				A10000010000000000000046 /* BehaviorPlanner.swift in Sources */,

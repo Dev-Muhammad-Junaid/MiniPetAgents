@@ -47,7 +47,7 @@ struct PetPack {
     let folderURL: URL
     let metadata: PetMetadata
     let frames: [PetState: [NSImage]]
-    /// First frame from idle (or any state) — useful for gallery previews.
+    /// First frame from idle (or any state) — useful for previews.
     let previewFrame: NSImage?
 
     /// Load a pack from a folder. Returns nil if `pet.json` or the
@@ -147,8 +147,9 @@ struct PetPack {
             guard let anim = info.animations[state] else { continue }
             // A movement has either a picture of its own or a place in the sheet.
             let strip = anim.strip.flatMap { decodeImageIO(at: folder.appendingPathComponent($0)) }
-            let cols = anim.strip == nil ? info.gridCols : anim.frames.count, rows = anim.strip == nil ? info.gridRows : 1
-            guard let picture = anim.strip == nil ? sheet : strip, cols > 0, rows > 0 else { continue }
+            guard let picture = anim.strip == nil ? sheet : strip else { continue }
+            let cols = anim.strip == nil ? info.gridCols : anim.frames.count, rows = anim.strip == nil ? info.rows(of: picture) : 1
+            guard cols > 0, rows > 0 else { continue }
             let w = picture.width / cols, h = picture.height / rows
             guard w > 0, h > 0 else { continue }
             let frames = anim.frames.compactMap { i -> CGImage? in
@@ -168,7 +169,7 @@ struct PetPack {
     }
 
     /// The spec recommends webp; png is accepted too.
-    private static func sheetURL(in folder: URL) -> URL? {
+    static func sheetURL(in folder: URL) -> URL? {
         ["spritesheet.webp", "spritesheet.png", "sprite.webp", "sprite.png"]
             .map { folder.appendingPathComponent($0) }
             .first { FileManager.default.fileExists(atPath: $0.path) }
@@ -229,7 +230,7 @@ struct PetPack {
     private static func slice(sheet: CGImage, metadata: PetMetadata) -> [PetState: [NSImage]] {
         var result: [PetState: [NSImage]] = [:]
         let cols = metadata.gridCols
-        let rows = metadata.gridRows
+        let rows = metadata.rows(of: sheet)
         guard cols > 0, rows > 0 else { return result }
 
         let frameW = sheet.width / cols
@@ -261,9 +262,21 @@ struct PetPack {
 struct PetMetadata {
     let displayName: String
     let credit: String?
+    /// A line about the pet, for the screen where pets are added.
+    var about: String? = nil
     let gridCols: Int          // recommended 8
     let gridRows: Int          // recommended 9
+    /// Whether the file says how many rows there are, or we assumed the usual nine.
+    var saysRows = true
     let animations: [PetState: PetAnimation]
+
+    /// Some of petdex's taller sheets, eleven rows, come with a file that doesn't
+    /// say so. The picture does: every cell is 192 by 208.
+    func rows(of sheet: CGImage) -> Int {
+        guard !saysRows, gridCols > 0 else { return gridRows }
+        let looks = Double(sheet.height) / (Double(sheet.width) / Double(gridCols) * 208 / 192)
+        return abs(looks - 11) < 0.05 ? 11 : gridRows
+    }
 
     static func decode(from data: Data, slug: String) throws -> PetMetadata {
         let json = try JSONSerialization.jsonObject(with: data, options: [])
@@ -331,8 +344,9 @@ struct PetMetadata {
             }
         }
 
-        return PetMetadata(displayName: displayName, credit: credit,
-                           gridCols: cols, gridRows: rows, animations: animations)
+        let saysRows = root["spriteVersionNumber"] != nil || root["rows"] != nil || (root["grid"] as? [String: Any])?["rows"] != nil
+        return PetMetadata(displayName: displayName, credit: credit, about: root["description"] as? String,
+                           gridCols: cols, gridRows: rows, saysRows: saysRows, animations: animations)
     }
 }
 

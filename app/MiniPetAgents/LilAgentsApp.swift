@@ -55,6 +55,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.setActivationPolicy(.prohibited)
             return NotchSnapshots.run(into: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--self-test-petdex") {
+            NSApp.setActivationPolicy(.prohibited)
+            let args = CommandLine.arguments, word = args.dropFirst(i + 1).first.flatMap { $0.hasPrefix("-") ? nil : $0 } ?? "cat"
+            let pictures = args.firstIndex(of: "--pictures").flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil }
+            return PetdexSelfTest.run(word: word, pictures: pictures)
+        }
         if CommandLine.arguments.contains("--time-notch") {
             NSApp.setActivationPolicy(.prohibited)
             return NotchSnapshots.film(into: nil)
@@ -70,7 +76,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
         PetLibrary.clearLegacyPinnedOrigins()
         controller = PetAgentsController()
-        PetGalleryWindowController.shared.controller = controller
+        AddPetWindowController.shared.controller = controller
         BroadcastComposerController.shared.controller = controller
         SettingsWindowController.shared.controller = controller
         controller?.start()
@@ -83,6 +89,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Write the feed now rather than losing the last second of it to the
         // save coalescing window.
         ActivityStore.shared.flush()
+        Petdex.shared.forgetPreviews()
         PetConversation.endAll()
     }
 }

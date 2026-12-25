@@ -604,7 +604,7 @@ final class NotchCommandCentre: NSObject {
         model.actions.fix = { remedy in
             if case .signIn(let provider) = remedy { SignIn.start(provider) }
         }
-        model.actions.addPet = { [weak self] in self?.dismiss(); PetGalleryWindowController.shared.show() }
+        model.actions.addPet = { [weak self] in self?.dismiss(); AddPetWindowController.shared.show() }
         model.actions.settings = { [weak self] in self?.dismiss(); SettingsWindowController.shared.show() }
         model.actions.quit = { NSApp.terminate(nil) }
         model.actions.dismiss = { [weak self] in self?.dismiss() }

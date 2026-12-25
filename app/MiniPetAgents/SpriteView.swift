@@ -126,8 +126,9 @@ final class SpriteCache {
     func request(slug: String, state: PetState, _ done: @escaping () -> Void = {}) {
         let k = key(slug, state)
         guard strips[k] == nil else { return done() }
+        guard let folder = PetLibrary.shared.pet(slug: slug)?.folderURL ?? Welcome.folder(of: slug) ?? Petdex.folder(ofPreview: slug) else { return }
         waiting[k, default: []].append(done)
-        guard waiting[k]?.count == 1, let folder = PetLibrary.shared.pet(slug: slug)?.folderURL ?? Welcome.folder(of: slug) else { return }
+        guard waiting[k]?.count == 1 else { return }
         queue.async { [weak self] in
             // A pack may leave a row out. Idle is the one every pack has.
             let rows = PetPack.rows([state, .idle], from: folder)
@@ -154,6 +155,11 @@ final class SpriteCache {
 
     func forget(slug: String) {
         strips = strips.filter { !$0.key.hasPrefix(slug + "/") }
+    }
+
+    /// Pets that were only looked at.
+    func forgetPreviews() {
+        strips = strips.filter { !$0.key.hasPrefix(Petdex.previewPrefix) }
     }
 
     /// Decode now and wait for it, for snapshots and tests.

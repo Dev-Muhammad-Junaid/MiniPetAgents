@@ -90,9 +90,11 @@ Change a colour, a pose or a hat there, and a script makes every frame again:
 scripts/make-pets.sh iris
 ```
 
-The app also plays any [petdex](https://petdex.dev) pack in `~/.codex/pets/`,
-and can install them for you. Those belong to the people who made them and are
-not part of this repository.
+Press **+** in the notch to add them, or to search the thousands of pets on
+[petdex](https://petdex.dev). Those belong to the people who made them and are
+not part of this repository. The app fetches a pet's pictures and description,
+checks them, and never runs anything. Packs that are already in
+`~/.codex/pets/` show up by themselves.
 
 ## Privacy
 
@@ -108,6 +110,7 @@ APP="path/to/Mini Pet Agents.app/Contents/MacOS/Mini Pet Agents"
 "$APP" --self-test-features    # everything that needs no account
 "$APP" --self-test-agents      # one real message to each agent you have
 "$APP" --self-test-sessions    # two real Claude sessions, answered by the app
+"$APP" --self-test-petdex      # finds, fetches and adds one real pet
 "$APP" --snapshot-notch out/   # a picture of every state
 ./scripts/check-agents.py      # are the options we pass still accepted?
 ```
@@ -123,7 +126,7 @@ in [the test plan](docs/TEST-PLAN.md).
 | Sessions from elsewhere | `SessionWatcher`, `HookServer`, `ClaudePlugin/` |
 | Talking to each agent | `ClaudeSession`, `CodexSession`, `CopilotSession`, `CursorSession`, `PetConversation` |
 | Pets on the desktop | `WalkerCharacter`, `PlacementMode`, `BehaviorPlanner` |
-| Pets and sprites | `PetLibrary`, `PetPack`, `SpriteView`, `StarterPets/` |
+| Pets and sprites | `PetLibrary`, `PetPack`, `SpriteView`, `AddPetWindow`, `Petdex`, `StarterPets/` |
 | Settings, menu, first launch | `SettingsWindow`, `MenuBar`, `Welcome` |
 
 ## Known gaps

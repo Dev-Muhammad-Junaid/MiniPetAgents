@@ -25,7 +25,7 @@ enum PlacementMode: String, CaseIterable {
         }
     }
 
-    /// SF Symbol representing the placement mode in the gallery.
+    /// SF Symbol representing the placement mode.
     var symbolName: String {
         switch self {
         case .dock:       return "square.bottomhalf.filled"
