@@ -24,6 +24,7 @@ when it needs you, and jumps for joy when it is done.
 |---|---|
 | **See every Claude session** | Sessions you start in a terminal, an editor or the Claude app get a pet while they work. Nothing to set up. |
 | **Answer from the notch** | Allow or refuse a command, approve a plan or answer a question without finding the right window. Optional, and off until you turn it on. |
+| **See what you agree to** | The question shows the change itself, line by line, or the whole command and everything sent along with it. "Allow in this chat" says what it covers. |
 | **Chat with any agent** | Claude Code, Codex, Cursor, Gemini, Copilot and OpenCode, each through the command line tool you already have. |
 | **Ask first by default** | Each pet can ask before acting, edit files freely, or have full access. You choose per pet. Codex, Cursor and Copilot can't ask from here, so they only look until you allow more. |
 | **Chats go on** | Quit the app or restart your Mac, and every chat continues where it was. An agent with nothing to do leaves after ten minutes, which frees hundreds of megabytes. |
@@ -86,6 +87,9 @@ Gemini and OpenCode are spoken to in the
 [Agent Client Protocol](https://agentclientprotocol.com). Another agent that
 knows it needs little more than a name and a colour in
 [AgentSession.swift](app/MiniPetAgents/AgentSession.swift).
+
+Gemini writes to your Mac's own temporary folder without asking, whatever the
+pet may do. That is its own rule. Everywhere else it asks.
 
 ## The pets
 

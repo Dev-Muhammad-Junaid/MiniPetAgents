@@ -319,6 +319,21 @@ final class ACPSession: AgentSession {
         }
     }
 
+    /// What a tool is given besides, such as the folder a command runs in.
+    private static func everything(in call: Fields, besides input: Fields) -> Fields {
+        var all = input, known = Set(input.values.compactMap { $0 as? String })
+        if let title = input["description"] as? String, title == call["name"] as? String ?? title { all["description"] = nil }
+        for (key, value) in call["rawInput"] as? Fields ?? [:] {
+            switch key {
+            // How long to wait, and what the agent itself thinks of it.
+            case "WaitMsBeforeAsync", "SafeToAutoRun", "toolAction": continue
+            case "toolSummary", "description": all["description"] = value
+            default: if (value as? String).map({ known.insert($0).inserted }) != false { all[key] = value }
+            }
+        }
+        return all
+    }
+
     // MARK: Asking first
 
     private func question(_ id: Any, _ params: Fields) {
@@ -331,7 +346,14 @@ final class ACPSession: AgentSession {
         }
         let name = "\(conversation ?? "")-\(id)"
         questions[name] = (id, options, rule.key, tool)
-        onPermission?(PermissionRequest(id: name, provider: provider, tool: what, input: input, chatRule: rule.words))
+        let changes = (call["content"] as? [Fields] ?? []).compactMap { one -> FileChange? in
+            guard one["type"] as? String == "diff", let path = one["path"] as? String, let new = one["newText"] as? String else { return nil }
+            // OpenCode sends an empty old text for a file that isn't there yet.
+            let old = (one["oldText"] as? String).flatMap { $0.isEmpty && !FileManager.default.fileExists(atPath: path) ? nil : $0 }
+            return FileChange(path: path, old: old, new: new)
+        }
+        onPermission?(PermissionRequest(id: name, provider: provider, tool: what, input: Self.everything(in: call, besides: input),
+                                        chatRule: rule.words, changes: changes))
     }
 
     override func answer(_ request: PermissionRequest, _ decision: PermissionDecision) {
@@ -367,7 +389,12 @@ final class ACPSession: AgentSession {
         if tool == "Edit", staysInFolder(call) {
             return (Self.edits, "changes to files in \(workingDirectory?.lastPathComponent ?? "your home folder")")
         }
-        return ("\(tool) \(PetConversation.summary(of: input))", tool == "Bash" ? "this command" : "this again")
+        let words = switch tool {
+        case "Bash": "this command"
+        case "Edit", "Read", "Delete", "Move", "Search", "WebFetch": "this again"
+        default: "any use of \(tool)"
+        }
+        return ("\(tool) \(PetConversation.summary(of: input))", words)
     }
 
     /// Whether all it changes is in the pet's folder and in plain sight. Hidden

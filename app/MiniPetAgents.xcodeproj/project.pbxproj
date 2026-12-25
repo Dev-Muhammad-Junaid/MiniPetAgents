@@ -8,6 +8,8 @@
 
 /* Begin PBXBuildFile section */
 		A10000010000000000000001 /* LilAgentsApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000001 /* LilAgentsApp.swift */; };
+		A10000010000000000000069 /* AskCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000069 /* AskCard.swift */; };
+		A10000010000000000000068 /* FileChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000068 /* FileChange.swift */; };
 		A10000010000000000000067 /* ACPSelfTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000067 /* ACPSelfTests.swift */; };
 		A10000010000000000000066 /* PuppetStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000066 /* PuppetStage.swift */; };
 		A10000010000000000000065 /* PuppetRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000020000000000000065 /* PuppetRenderer.swift */; };
@@ -72,6 +74,8 @@
 
 /* Begin PBXFileReference section */
 		A10000020000000000000001 /* LilAgentsApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LilAgentsApp.swift; sourceTree = "<group>"; };
+		A10000020000000000000069 /* AskCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AskCard.swift; sourceTree = "<group>"; };
+		A10000020000000000000068 /* FileChange.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileChange.swift; sourceTree = "<group>"; };
 		A10000020000000000000067 /* ACPSelfTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACPSelfTests.swift; sourceTree = "<group>"; };
 		A10000020000000000000066 /* PuppetStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PuppetStage.swift; sourceTree = "<group>"; };
 		A10000020000000000000065 /* PuppetRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PuppetRenderer.swift; sourceTree = "<group>"; };
@@ -160,6 +164,8 @@
 			isa = PBXGroup;
 			children = (
 				A10000020000000000000001 /* LilAgentsApp.swift */,
+				A10000020000000000000069 /* AskCard.swift */,
+				A10000020000000000000068 /* FileChange.swift */,
 				A10000020000000000000067 /* ACPSelfTests.swift */,
 				A10000020000000000000066 /* PuppetStage.swift */,
 				A10000020000000000000065 /* PuppetRenderer.swift */,
@@ -314,6 +320,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000010000000000000001 /* LilAgentsApp.swift in Sources */,
+				A10000010000000000000069 /* AskCard.swift in Sources */,
+				A10000010000000000000068 /* FileChange.swift in Sources */,
 				A10000010000000000000067 /* ACPSelfTests.swift in Sources */,
 				A10000010000000000000066 /* PuppetStage.swift in Sources */,
 				A10000010000000000000065 /* PuppetRenderer.swift in Sources */,

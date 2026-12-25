@@ -390,6 +390,28 @@ enum AgentAccess: String, CaseIterable, Codable {
 }
 
 /// An agent asking whether it may go ahead.
+/// Names of tools, in words.
+enum ToolName {
+    /// "mcp__github__create_issue" is "github: create issue".
+    static func plain(_ tool: String) -> String {
+        let parts = tool.components(separatedBy: "__")
+        guard isFromServer(tool), parts.count > 2 else { return tool }
+        // Claude's own connectors are called "claude_ai_Gmail".
+        let server = parts[1].replacingOccurrences(of: "^claude_ai_", with: "", options: .regularExpression)
+        return "\(server.replacingOccurrences(of: "_", with: " ")): \(spaced(parts[2...].joined(separator: "_")))"
+    }
+
+    /// Tools from an MCP server can do anything, whatever they are called.
+    static func isFromServer(_ tool: String) -> Bool { tool.hasPrefix("mcp__") }
+
+    /// "dangerouslyDisableSandbox" and "owner_id", as people write them.
+    static func spaced(_ name: String) -> String {
+        name.replacingOccurrences(of: "([a-z0-9])([A-Z])", with: "$1_$2", options: .regularExpression)
+            .split(separator: "_").map { $0.dropFirst().contains(where: \.isUppercase) ? String($0) : $0.lowercased() }
+            .joined(separator: " ")
+    }
+}
+
 struct PermissionRequest: Identifiable {
     struct Question: Equatable {
         struct Option: Equatable { let label: String; let detail: String }
@@ -403,12 +425,23 @@ struct PermissionRequest: Identifiable {
         case questions([Question])
     }
 
+    struct Detail: Equatable {
+        let name, value: String
+        var isLong: Bool { value.utf8.count > 80 || value.contains(where: \.isNewline) }
+    }
+
     let id: String
     let provider: AgentProvider
     let tool: String
-    /// The exact command or path. Never shortened here: people should be able
-    /// to read all of what they are agreeing to.
+    /// The exact command, place or address, and everything else that was sent
+    /// along with it. Never shortened here: people should be able to read all of
+    /// what they are agreeing to.
     let detail: String
+    let others: [Detail]
+    /// What it is good for, in the agent's own words.
+    let purpose: String?
+    /// What it would do to files, as far as it has said so.
+    let changes: [FileChange]
     let kind: Kind
     let input: [String: Any]
     /// Rules Claude offers to remember, passed back untouched.
@@ -435,14 +468,23 @@ struct PermissionRequest: Identifiable {
     }
 
     init(id: String, provider: AgentProvider, tool: String, input: [String: Any],
-         suggestions: [[String: Any]] = [], chatRule: String? = nil) {
+         suggestions: [[String: Any]] = [], chatRule: String? = nil, changes: [FileChange]? = nil) {
         self.id = id
         self.provider = provider
         self.tool = tool
         self.input = input
         self.suggestions = suggestions
         self.chatRule = chatRule ?? Self.words(for: suggestions)
-        detail = PetConversation.summary(of: input)
+        self.changes = (changes ?? FileChange.read(tool: tool, input: input)).filter { !$0.lines.isEmpty }
+        purpose = tool == "Bash" ? input["description"] as? String : nil
+        let main = ["command", "file_path", "notebook_path", "path", "url", "query", "pattern"].first { (input[$0] as? String)?.isEmpty == false }
+        detail = main.flatMap { input[$0] as? String } ?? ""
+        let rest = input.keys.sorted().compactMap { key -> Detail? in
+            if key == main || tool == "Bash" && ["description", "timeout"].contains(key) { return nil }
+            return Self.words(for: input[key]).map { Detail(name: ToolName.spaced(key), value: $0) }
+        }
+        // A long text would push everything else out of sight.
+        others = rest.filter { !$0.isLong } + rest.filter(\.isLong)
         if tool == "ExitPlanMode", let plan = input["plan"] as? String {
             kind = .plan(plan)
         } else if tool == "AskUserQuestion", let raw = input["questions"] as? [[String: Any]], !raw.isEmpty {
@@ -458,6 +500,41 @@ struct PermissionRequest: Identifiable {
         }
     }
 
+    /// What it wants to do. Only says what is certain for this very tool: one
+    /// called "create_refund" doesn't add a file.
+    var wish: String {
+        let files = Set(changes.map(\.path)).count
+        switch tool {
+        case "Bash":                                return "run a command"
+        case "Delete":                              return "delete a file"
+        case "Move":                                return "move a file"
+        case _ where files > 1:                     return "change \(files) files"
+        case _ where files == 1:                    return changes.allSatisfy(\.isNew) ? "add a file" : "change a file"
+        case "Edit", "MultiEdit", "Write", "NotebookEdit": return "change a file"
+        case "Read":                                return "read a file"
+        case "Glob", "Grep", "LS", "Search":        return "look through files"
+        case "WebFetch":                            return "open a web page"
+        case "WebSearch":                           return "search the web"
+        case "Agent", "Task":                       return "call in a helper"
+        default:                                    return "use \(ToolName.plain(tool))"
+        }
+    }
+
+    private static func words(for value: Any?) -> String? {
+        switch value {
+        case nil, is NSNull:      return nil
+        case let text as String:  return text.isEmpty ? "(empty)" : text
+        case let n as NSNumber:   return CFGetTypeID(n) == CFBooleanGetTypeID() ? (n.boolValue ? "yes" : "no") : n.stringValue
+        case let other?:
+            guard JSONSerialization.isValidJSONObject(other) else { return "\(other)" }
+            func json(_ options: JSONSerialization.WritingOptions) -> String {
+                (try? JSONSerialization.data(withJSONObject: other, options: options)).map { String(decoding: $0, as: UTF8.self) } ?? "\(other)"
+            }
+            let short = json([.sortedKeys, .withoutEscapingSlashes])
+            return short.count < 90 ? short : json([.sortedKeys, .withoutEscapingSlashes, .prettyPrinted])
+        }
+    }
+
     /// Claude's rules look like "Bash" with "npm test:*".
     private static func words(for suggestions: [[String: Any]]) -> String? {
         let parts = suggestions.flatMap { one -> [String] in
@@ -465,7 +542,7 @@ struct PermissionRequest: Identifiable {
             case "addRules"?, "replaceRules"?:
                 return (one["rules"] as? [[String: Any]] ?? []).map { rule in
                     let tool = rule["toolName"] as? String ?? "this tool"
-                    guard let content = rule["ruleContent"] as? String, !content.isEmpty else { return "any use of \(tool)" }
+                    guard let content = rule["ruleContent"] as? String, !content.isEmpty else { return "any use of \(ToolName.plain(tool))" }
                     return content.hasSuffix(":*") ? content.dropLast(2) + " …" : content
                 }
             case "setMode"?:

@@ -13,6 +13,7 @@ enum NotchSelfTest {
         section("notch window"); window(expect)
         section("menu"); menu(expect)
         section("words, plans and questions"); content(expect)
+        section("what you agree to"); asking(expect)
         section("first launch"); welcome(expect)
         section("live pets"); livePets(expect)
     }
@@ -33,7 +34,7 @@ enum NotchSelfTest {
         for mode in NotchModel.Mode.allCases {
             model.stage = .expanded
             model.show(mode)
-            expect(model.shelfSize.height <= g.screen.height * 0.7, "\(mode.title) fits the display")
+            expect(model.expandedHeight <= g.tallest, "\(mode.title) fits the display")
         }
     }
 
@@ -116,6 +117,7 @@ enum NotchSelfTest {
         act { c.open(mode: .chat) }
         wait(1)
         expect(c.model.stage == .expanded && c.model.mode == .chat, "opens straight into a chat")
+        expect((c.panel?.frame.height ?? 0) >= g.topInset + g.tallest + 20, "the window has room for the highest card, and for its swing")
         point(at: NSPoint(x: g.centreX - 390, y: g.screen.maxY - 200))
         expect(c.panel?.ignoresMouseEvents == true, "a click just outside the panel goes to the app behind it")
         // It lands well within a second, or a little later on a busy Mac.
@@ -182,6 +184,76 @@ enum NotchSelfTest {
         let model = NotchModel(geometry: NotchSnapshots.notched)
         NotchDemoData.fill(model, front: nil)
         expect(ActivityStore.shared.records.count == before, "demo data never reaches your real history")
+    }
+
+    /// Someone says yes or no here, so nothing may be guessed, cut or hidden.
+    private static func asking(_ expect: Expect) {
+        func ask(_ tool: String, _ input: [String: Any]) -> PermissionRequest { PermissionRequest(id: "a", provider: .claude, tool: tool, input: input) }
+        let refund = ask("mcp__stripe__create_refund", ["amount": 4_200, "reason": "", "notify": true, "lines": [["id": "x", "n": 1]]])
+        expect(refund.wish == "use stripe: create refund", "a tool from a server goes by its own name, and is not taken for a change to a file")
+        expect(refund.others == [.init(name: "amount", value: "4200"), .init(name: "lines", value: #"[{"id":"x","n":1}]"#),
+                                 .init(name: "notify", value: "yes"), .init(name: "reason", value: "(empty)")], "everything it is given is shown")
+        expect(ask("mcp__github__create_issue", ["body": "a\nb", "title": "t", "Zone": "z"]).others.map(\.name) == ["zone", "title", "body"], "with long texts at the end")
+        expect(NotchModel.plainly("mcp__claude_ai_Gmail__send_email", "body, to") == "Using Gmail: send email", "and its name is used while it works too")
+        let command = ask("Bash", ["command": "rm -rf build", "description": "Clean up", "timeout": 5, "dangerouslyDisableSandbox": true])
+        expect(command.detail == "rm -rf build" && command.purpose == "Clean up" && command.others == [.init(name: "dangerously disable sandbox", value: "yes")],
+               "a command also says that it leaves the sandbox")
+        expect(ask("mcp__linear__create_issue", ["description": "words"]).others.map(\.value) == ["words"], "a description that is sent somewhere is not mistaken for the agent's reasons")
+
+        let old = (1...40).map { "line \($0)" }
+        var new = old
+        new[9] = "ten"
+        new.insert("more", at: 30)
+        let change = FileChange(path: "/x", old: old.joined(separator: "\n"), new: new.joined(separator: "\n"))
+        expect(change.lines.map(\.text) == ["line 8", "line 9", "line 10", "ten", "line 11", "line 12", "", "line 29", "line 30", "more", "line 31", "line 32"]
+               && change.lines[6].kind == .gap && change.added == 2 && change.removed == 1, "a change is shown with two lines around it, and the rest left out")
+        expect(FileChange(path: "/x", old: "a\n", new: "a\r\n").note == "Only its line breaks", "a change you can't see is put into words")
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), file = folder.appendingPathComponent("a.txt")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let first = ask("Write", ["file_path": file.path, "content": "one\ntwo\n"])
+        expect(first.wish == "add a file" && first.changes.first?.lines == [.init(kind: .added, text: "one"), .init(kind: .added, text: "two")], "a new file is shown in full")
+        try? "one\nthree\n".write(to: file, atomically: true, encoding: .utf8)
+        let second = ask("Write", ["file_path": file.path, "content": "one\ntwo\n"])
+        expect(second.wish == "change a file" && second.changes.first?.lines.map(\.kind) == [.same, .removed, .added], "a file that is written anew is compared with the one on disk")
+        let everywhere = ask("Edit", ["file_path": file.path, "old_string": "a", "new_string": "b", "replace_all": true])
+        expect(everywhere.changes.first?.note == "Everywhere in the file", "and one that is changed in every place says so")
+        expect(ask("Edit", ["file_path": file.path]).changes.isEmpty && ask("Edit", ["file_path": file.path]).detail == file.path, "without the change, there is still the file")
+
+        expect("a\u{202E}b\u{200B}c\u{E0041}\t👩‍💻".revealed == "a‹U+202E›b‹U+200B›c‹U+E0041›    👩‍💻", "characters that can't be seen are shown, and emoji stay whole")
+
+        let mixed = "one\ntwo 👩‍👩‍👧‍👦👩‍👩‍👧‍👦 é\r\n" + String(repeating: "ü", count: 30), parts = mixed.pieces(of: 12)
+        expect(parts.joined() == mixed && parts.count > 4 && parts.joined(separator: "|").replacingOccurrences(of: "|", with: "").count == mixed.count && parts.first == "one\n",
+               "a long text is cut at the end of a line, and never inside a character")
+
+        // What a program wrote can have a megabyte in one line.
+        let start = Date(), long = String(repeating: "abc ", count: 250_000)
+        let huge = [ask("Write", ["file_path": "/nowhere/app.min.js", "content": long]), ask("Bash", ["command": long]),
+                    ask("Write", ["file_path": "/nowhere/a.txt", "content": String(repeating: "b\n", count: 20_000)])]
+        let model = NotchModel(geometry: NotchSnapshots.notched)
+        NotchDemoData.fill(model, front: nil)
+        guard let pet = model.front else { return }
+        for request in huge {
+            let host = NSHostingView(rootView: AskCard(model: model, pet: pet, ask: .init(pet: pet.id, request: request)).frame(width: 732, height: 298))
+            host.frame = NSRect(x: 0, y: 0, width: 732, height: 298)
+            host.layoutSubtreeIfNeeded()
+        }
+        let took = -start.timeIntervalSinceNow
+        expect(took < 1, String(format: "a megabyte in one line, or 20,000 lines, do not hold up the app (%.2f s for three)", took))
+
+        let four = ask("AskUserQuestion", ["questions": [["question": "Which?", "options": (1...4).map { ["label": "\($0)"] }]]])
+        for (w, h) in [(1024, 640), (1280, 800), (1440, 900), (1512, 982)] {
+            let g = NotchGeometry(screen: CGRect(x: 0, y: 0, width: w, height: h), safeTop: 0, left: nil, right: nil, menuBar: 24), model = NotchModel(geometry: g)
+            NotchDemoData.fill(model, front: pet.id)
+            model.stage = .expanded
+            model.openPet(true)
+            let fits = (huge + [four, ask("ExitPlanMode", ["plan": "x"])]).allSatisfy { request in
+                model.asks = [.init(pet: pet.id, request: request)]
+                return model.frontAsk != nil && model.expandedHeight <= g.tallest && model.detailHeight >= 200
+            }
+            expect(fits, "on a display of \(w) × \(h) the buttons of every question stay in sight")
+        }
     }
 
     private static func welcome(_ expect: Expect) {

@@ -37,9 +37,9 @@ final class NotchCommandCentre: NSObject {
     lazy var introduction: () -> NotchModel.Greeting? = { [weak self] in self?.controller == nil ? nil : Welcome.introduction() }
 
     private static let frontKey = "notch.frontPet"
-    /// Room round the largest shelf for its ears.
+    /// Room round the largest shelf, for its ears and for the moment it swings
+    /// a little too far while it grows.
     private static let margin: CGFloat = 24
-    private static let tallest: CGFloat = 560
 
     init(controller: PetAgentsController) {
         self.controller = controller
@@ -153,7 +153,7 @@ final class NotchCommandCentre: NSObject {
 
     private func frame(for g: NotchGeometry) -> NSRect {
         let size = CGSize(width: min(NotchGeometry.expandedWidth + Self.margin * 2, g.screen.width),
-                          height: min(Self.tallest, g.screen.height * 0.75) + g.topInset)
+                          height: g.topInset + g.tallest + Self.margin)
         return NSRect(x: (g.centreX - size.width / 2).rounded(), y: g.screen.maxY - size.height,
                       width: size.width, height: size.height)
     }

@@ -37,6 +37,7 @@ enum StatusWords {
     /// Tool names differ between CLIs, so match on what they have in common.
     static func work(forTool tool: String?) -> Work {
         guard let name = tool?.lowercased(), !name.isEmpty else { return .thinking }
+        if ToolName.isFromServer(name) { return .web }
         func has(_ parts: String...) -> Bool { parts.contains { name.contains($0) } }
         if has("web", "fetch", "browser", "url") { return .web }
         if has("task", "agent", "delegate") { return .delegating }

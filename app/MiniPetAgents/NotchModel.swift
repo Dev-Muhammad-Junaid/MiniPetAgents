@@ -239,9 +239,10 @@ final class NotchModel {
     static let rosterHeight: CGFloat = 196
     static let rowHeight: CGFloat = 52
     static let maxRows = 6
+    private static let bottom: CGFloat = 14
 
     var expandedHeight: CGFloat {
-        let bottom: CGFloat = 14
+        let bottom = Self.bottom
         guard !pets.isEmpty else { return Self.chromeHeight + 168 + bottom }
         switch mode {
         case .pets:
@@ -264,17 +265,10 @@ final class NotchModel {
         }
     }
 
+    /// Never so high that the buttons at its end leave a small display.
     var detailHeight: CGFloat {
-        if greeting != nil, !isPetOpen { return 132 }
-        return frontAsk.map(height) ?? 132
-    }
-
-    func height(of ask: Ask) -> CGFloat {
-        switch ask.request.kind {
-        case .tool:             return 158
-        case .plan:             return 250
-        case .questions(let q): return 98 + CGFloat(min(4, q.first?.options.count ?? 2)) * 38
-        }
+        guard greeting == nil || isPetOpen, let ask = frontAsk else { return 132 }
+        return min(AskCard.height(of: ask.request), geometry.tallest - Self.chromeHeight - Self.rosterHeight - 12 - Self.bottom)
     }
 
     var shelfSize: CGSize {
@@ -371,15 +365,14 @@ final class NotchModel {
                    provider: talk.provider, folder: folder, status: talk.status,
                    word: word, shortWord: short, caption: caption,
                    steps: talk.steps.suffix(3).map {
-                       let work = StatusWords.work(forTool: $0.tool)
-                       return Step(work: work, text: plainly(work, $0.detail))
+                       Step(work: StatusWords.work(forTool: $0.tool), text: plainly($0.tool, $0.detail))
                    },
                    startedAt: talk.turnStartedAt, endedAt: talk.turnEndedAt, usage: talk.usage)
     }
 
     static func pet(from s: SessionWatcher.Session) -> Pet {
         let work = StatusWords.work(forTool: s.steps.last?.tool), word: String, caption: String
-        let doing = s.steps.last.map { plainly(work, $0.detail) }
+        let doing = s.steps.last.map { plainly($0.tool, $0.detail) }
         switch s.status {
         case .working:  (word, caption) = (StatusWords.word(for: work, seed: s.turn), doing ?? "Working \(s.place)")
         case .needsYou: (word, caption) = ("Needs you", "Waiting \(s.place)")
@@ -392,7 +385,7 @@ final class NotchModel {
                    folder: s.folder == home ? "~" : s.folder.replacingOccurrences(of: home + "/", with: "~/"),
                    status: s.status, word: word,
                    shortWord: s.status == .working ? StatusWords.shortWord(for: work, seed: s.turn) : word, caption: caption,
-                   steps: s.steps.map { let w = StatusWords.work(forTool: $0.tool); return Step(work: w, text: plainly(w, $0.detail)) },
+                   steps: s.steps.map { Step(work: StatusWords.work(forTool: $0.tool), text: plainly($0.tool, $0.detail)) },
                    startedAt: s.startedAt, endedAt: s.endedAt, look: s.look, elsewhere: .init(app: s.host?.name))
     }
 
@@ -411,9 +404,9 @@ final class NotchModel {
                 .map { ActivityStore.firstLine($0.text) } ?? "Nothing on the go")
         case .working:
             let work = StatusWords.work(forTool: talk.tool?.name)
-            return (StatusWords.word(for: work, seed: talk.turnId), plainly(work, talk.tool?.detail))
+            return (StatusWords.word(for: work, seed: talk.turnId), plainly(talk.tool?.name, talk.tool?.detail))
         case .needsYou:
-            return ("Needs you", talk.pending.first.map { plainly(StatusWords.work(forTool: $0.tool), $0.detail) } ?? "")
+            return ("Needs you", talk.pending.first.map { plainly($0.tool, $0.detail) } ?? "")
         case .done:
             return ("Done", talk.messages.last { $0.role == .assistant }
                 .map { ActivityStore.firstLine($0.text) } ?? "Finished")
@@ -425,11 +418,12 @@ final class NotchModel {
     }
 
     /// The facts under the playful word, from what the CLI reported.
-    static func plainly(_ work: StatusWords.Work, _ detail: String?) -> String {
+    static func plainly(_ tool: String?, _ detail: String?) -> String {
+        if let tool, ToolName.isFromServer(tool) { return "Using \(ToolName.plain(tool))" }
         let raw = detail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let one = raw.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
         let file = one.hasPrefix("/") || one.hasPrefix("~") ? (one as NSString).lastPathComponent : one
-        switch work {
+        switch StatusWords.work(forTool: tool) {
         case .thinking:   return "Thinking"
         case .reading:    return file.isEmpty ? "Reading" : "Reading \(file)"
         case .searching:  return one.isEmpty ? "Searching" : "Searching for \(one)"
@@ -453,7 +447,7 @@ final class NotchModel {
         return Row(id: r.id.uuidString, pet: r.petSlug, petName: names[r.petSlug] ?? r.petSlug,
                    provider: r.provider, status: status,
                    word: r.state == .live ? StatusWords.word(for: work, seed: r.id) : "",
-                   text: r.state == .live ? plainly(work, r.lastToolDetail) : r.activity,
+                   text: r.state == .live ? plainly(r.lastTool, r.lastToolDetail) : r.activity,
                    startedAt: r.startedAt, endedAt: r.state == .live ? nil : (r.endedAt ?? r.startedAt),
                    usage: r.usage, remedy: r.remedy)
     }

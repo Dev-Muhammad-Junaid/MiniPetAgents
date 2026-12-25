@@ -81,6 +81,22 @@ enum NotchSnapshots {
         shot("23-welcome-own-pets") { m in
             m.greeting = Welcome.greeting(for: Welcome.pairs(for: [.claude, .codex, .cursor], among: m.pets.map(\.id)), found: [.claude, .codex, .cursor], own: m.pets.count)
         }
+        shot("25-asking-change", front: 1) { m in
+            m.openPet(true)
+            m.asks = pet(1).map { [.init(pet: $0, request: change)] } ?? []
+        }
+        shot("26-chat-asking-change", front: 1) { m in
+            m.show(.chat)
+            m.asks = pet(1).map { [.init(pet: $0, request: change)] } ?? []
+        }
+        shot("27-asking-new-file", front: 1) { m in
+            m.openPet(true)
+            m.asks = pet(1).map { [.init(pet: $0, request: newFile)] } ?? []
+        }
+        shot("28-asking-service", front: 1) { m in
+            m.openPet(true)
+            m.asks = pet(1).map { [.init(pet: $0, request: issue)] } ?? []
+        }
         shot("24-new-pets") { $0.greeting = Welcome.introduction(to: ["ghost"], isAnswered: false) }
 
         for (i, page) in SettingsRoute.Page.allCases.enumerated() {
@@ -325,11 +341,38 @@ enum NotchSnapshots {
             ["label": "SQLite", "description": "One file, nothing to run"],
             ["label": "Leave it for now", "description": "Stub the storage layer"],
         ]]]])
+    private static let change = PermissionRequest(id: "e", provider: .claude, tool: "Edit", input: [
+        "file_path": NSHomeDirectory() + "/Projects/web/src/upload.ts",
+        "old_string": """
+        export async function upload(file: File) {
+          const body = new FormData()
+          body.append("file", file)
+          const res = await fetch("/api/upload", { method: "POST", body })
+          return res.json()
+        }
+        """,
+        "new_string": """
+        export async function upload(file: File) {
+          const body = new FormData()
+          body.append("file", file)
+          const res = await fetch("/api/jobs", { method: "POST", body })
+          if (!res.ok) throw new UploadError(res.status)
+          const { id } = await res.json()
+          return id
+        }
+        """], suggestions: [["type": "setMode", "mode": "acceptEdits", "destination": "session"]])
+    private static let issue = PermissionRequest(id: "i", provider: .claude, tool: "mcp__github__create_issue", input: [
+        "owner": "acme", "repo": "web", "title": "Uploads fail without a word", "labels": ["bug", "uploads"], "private": false,
+        "body": "Files over 20 MB are dropped, and nobody is told.\n\nSteps:\n1. Open the upload page\n2. Choose a large file"],
+        suggestions: [["type": "addRules", "rules": [["toolName": "mcp__github__create_issue"]]]])
+    private static let newFile = PermissionRequest(id: "n", provider: .claude, tool: "Write", input: [
+        "file_path": NSHomeDirectory() + "/Projects/web/src/errors.ts",
+        "content": "export class UploadError extends Error {\n  constructor(readonly status: number) {\n    super(`Upload failed with ${status}`)\n  }\n}\n"])
     private static let plan = PermissionRequest(id: "p", provider: .claude, tool: "ExitPlanMode", input: [
         "plan": "**Move uploads to a queue**\n\n1. Add a `jobs` table and a small worker\n2. Change the upload route to enqueue and return at once\n3. Show progress in the header\n4. Keep the old route behind a flag for one release"])
 
     private static func show(_ name: String, _ model: NotchModel) {
-        let size = NSSize(width: 860, height: 520)
+        let size = NSSize(width: 860, height: max(520, model.shelfSize.height + 40))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless,
                               backing: .buffered, defer: false)
         window.title = name

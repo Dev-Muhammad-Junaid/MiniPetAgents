@@ -119,7 +119,7 @@ enum NotchDemoData {
             NotchModel.Ask(pet: $0.id, request: PermissionRequest(
                 id: "demo-" + $0.id, provider: $0.provider, tool: "Bash",
                 input: ["command": "git push origin main", "description": "Push the finished branch"],
-                suggestions: [["type": "addRules"]]))
+                suggestions: [["type": "addRules", "rules": [["toolName": "Bash", "ruleContent": "git push:*"]]]]))
         }
     }
 

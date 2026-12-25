@@ -47,6 +47,9 @@ Legend: **[A]** automated · **[M]** manual · **[S]** in the smoke set.
 | P-18 **[A]** | An agent reports back and exits | The app rests: no more than 1 % of a core |
 | P-19 **[A]** | An agent has nothing to do for ten minutes | It leaves, unless it left something running or was allowed something for the chat. The next message brings it back |
 | P-20 **[A]** | Several messages to Claude in one chat | Each is booked with what it added to the cost, not with the running total |
+| P-21 **[A]** | An agent asks before it changes or adds a file | The card shows the lines that go and come. Anything that can't be seen, such as an invisible character, is spelled out |
+| P-22 **[A]** | An agent asks to use a tool from an MCP server | The card has the tool's own name and every value it is given. It never claims to be a change to a file |
+| P-23 **[A]** | The question is long, or the display is small | The text scrolls, and the buttons stay in sight on 1024 × 640 too. A line of a megabyte doesn't hold up the app |
 
 ## 2. Adding and keeping pets
 

@@ -998,14 +998,14 @@ class WalkerCharacter {
             terminalView?.appendSystemNote("⏹ Stopped.")
             setSpriteState(.idle, source: .session)
         case .asked(let request):
-            terminalView?.appendSystemNote("Waiting for your OK in the notch: \(request.tool) \(request.detail)")
+            terminalView?.appendSystemNote("Wants to \(request.wish), and waits for your answer in the notch. \(request.detail)")
             setSpriteState(.waiting, source: .session)
         case .answered:
             setSpriteState(.review, source: .session)
         case .exited(let provider):
             setStopButtonVisible(false)
             terminalView?.endStreaming()
-            terminalView?.appendSystemNote("\(provider) session ended. Your next message starts a new one.")
+            terminalView?.appendSystemNote("\(provider) has stopped. Your next message starts it again.")
             setSpriteState(.idle, source: .session)
         case .replaced:
             terminalView?.endStreaming()

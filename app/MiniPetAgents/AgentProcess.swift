@@ -27,6 +27,8 @@ final class AgentProcess {
     var onLog: ((String) -> Void)?
     /// It has ended, and its last line has been delivered.
     var onEnd: ((Int32) -> Void)?
+    /// The checks keep a record of what is said, to explain what went wrong.
+    static var onAnything: ((AgentProcess, String) -> Void)?
 
     private let process = Process()
     private let input = Pipe(), output = Pipe(), log = Pipe()
@@ -59,6 +61,7 @@ final class AgentProcess {
     /// message would keep the app waiting until the agent has read it.
     func write(_ object: [String: Any]) {
         guard var data = try? JSONSerialization.data(withJSONObject: object, options: .withoutEscapingSlashes) else { return }
+        Self.onAnything?(self, "> " + String(decoding: data, as: UTF8.self))
         data.append(0x0A)
         let file = input.fileHandleForWriting
         writing.async { try? file.write(contentsOf: data) }
@@ -121,7 +124,10 @@ final class AgentProcess {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.lastHeard = Date()
-                for line in lines where !self.isOver { listener(self)?(line) }
+                for line in lines where !self.isOver {
+                    Self.onAnything?(self, "< " + line)
+                    listener(self)?(line)
+                }
                 guard isEnd else { return }
                 self.open -= 1
                 self.endIfDone()

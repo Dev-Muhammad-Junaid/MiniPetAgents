@@ -29,7 +29,7 @@ struct ChatView: View {
                 .followsRow(of: model, as: speaker)
                 if let ask = model.ask(of: speaker) {
                     AskCard(model: model, pet: speaker, ask: ask).id(ask.id)
-                        .frame(height: min(model.height(of: ask), 190)).padding(.horizontal, 12).padding(.bottom, 12)
+                        .frame(height: min(AskCard.height(of: ask.request), 236)).padding(.horizontal, 12).padding(.bottom, 12)
                 } else if speaker.elsewhere == nil {
                     composer(speaker)
                 }

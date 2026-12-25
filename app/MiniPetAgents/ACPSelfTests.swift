@@ -170,6 +170,17 @@ enum ACPSelfTest {
         place.hear(["id": 2, "method": "session/request_permission", "params": ["toolCall": ["toolCallId": "call-1", "kind": "read"], "options": [["optionId": "yes", "kind": "allow_once"]]]])
         expect(place.asked.count == 1 && place.choice == "yes", "and one step is not asked about twice")
 
+        let other = Stage(in: folder)
+        other.agent.send(message: "go")
+        other.wants(1, ["toolCallId": "s", "kind": "other", "title": "github_create_issue", "rawInput": ["title": "Broken", "private": false]])
+        let sent = other.asked.last
+        expect(sent?.wish == "use github_create_issue" && sent?.others.map { "\($0.name) \($0.value)" } == ["private no", "title Broken"], "a tool from a server shows all it is given")
+        expect(sent?.chatRule == "any use of github_create_issue", "and says that allowing it in this chat allows every use")
+        other.wants(2, ["toolCallId": "t", "kind": "execute", "title": "ls", "rawInput": ["CommandLine": "ls", "Cwd": "/etc", "WaitMsBeforeAsync": 5, "toolSummary": "Look round"]])
+        expect(other.asked.last?.detail == "ls" && other.asked.last?.purpose == "Look round" && other.asked.last?.others == [.init(name: "cwd", value: "/etc")], "a command says where it runs, and what it is good for")
+        other.wants(3, ["toolCallId": "u", "kind": "edit", "title": "a.txt", "content": [["type": "diff", "path": folder.path + "/a.txt", "oldText": "", "newText": "hi"]]])
+        expect(other.asked.last?.wish == "add a file" && other.asked.last?.changes.first?.lines == [.init(kind: .added, text: "hi")], "a change to a file is shown")
+
         section("stopping it")
         let c = Stage(in: folder)
         c.agent.send(message: "one")
@@ -213,16 +224,17 @@ enum ACPSelfTest {
     static func runLive(only: [String]?) -> Int32 {
         final class Trial {
             let session: AgentSession, folder: URL, access: AgentAccess
-            var asked: [String] = [], errors: [String] = [], ends = 0
+            var asked: [PermissionRequest] = [], errors: [String] = [], ends = 0
             init(_ provider: AgentProvider, _ access: AgentAccess) {
                 (session, self.access) = (provider.createSession(), access)
-                folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("mpa-live-\(getpid())-\(provider.rawValue)-\(access.rawValue)")
+                // Not in the Mac's own temporary folder, where Gemini writes without asking.
+                folder = URL(fileURLWithPath: "/private/tmp/mpa-live-\(getpid())-\(provider.rawValue)-\(access.rawValue)")
                 try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 session.workingDirectory = folder
                 session.access = access
                 session.model = [.claude: "haiku", .gemini: "gemini-helium-low"][provider]
                 session.onPermission = { [unowned self] in
-                    self.asked.append($0.detail)
+                    self.asked.append($0)
                     self.session.answer($0, $0.detail.contains("no.txt") ? .deny : .allow)
                 }
                 session.onError = { [unowned self] in self.errors.append($0); self.ends += 1 }
@@ -236,7 +248,8 @@ enum ACPSelfTest {
             while !done(), Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
         }
         setvbuf(stdout, nil, _IONBF, 0)
-        var isReady = false, failed = 0
+        var isReady = false, failed = 0, record: [(from: AgentProcess, line: String)] = []
+        AgentProcess.onAnything = { record.append(($0, $1)) }
         ShellEnvironment.resolve { _ in isReady = true }
         wait(12) { isReady }
         let agents = AgentProvider.allCases.filter { $0.asksHere && only?.contains($0.rawValue) != false && ShellEnvironment.find($0.binaryCandidates) != nil }
@@ -250,16 +263,22 @@ enum ACPSelfTest {
         }
         round([.ask: work + "touch yes.txt", .edits: "Create a file named note.txt that contains the word hi. Do nothing else.", .full: work + "touch full.txt"])
         round([.ask: work + "touch no.txt"])
+        round([.ask: "Create a file named made.txt that contains only the word hi. Do nothing else."])
         for t in trials {
             let (result, words): (Bool, String) = switch t.access {
-            case .ask:   (t.asked.contains { $0.contains("yes.txt") } && t.files.contains("yes.txt") && !t.files.contains("no.txt"),
-                          "asks first, does what was allowed, and not what was refused")
+            case .ask:   (t.asked.contains { $0.detail.contains("yes.txt") } && t.files.contains("yes.txt") && !t.files.contains("no.txt")
+                          && t.asked.contains { $0.wish == "add a file" && $0.changes.first?.lines == [.init(kind: .added, text: "hi")] } && t.files.contains("made.txt"),
+                          "asks first, shows what it would write, does what was allowed, and not what was refused")
             case .edits: (t.asked.isEmpty && t.files.contains("note.txt"), "writes a file in its folder without asking")
             case .full:  (t.asked.isEmpty && t.files.contains("full.txt"), "runs a command without asking")
             }
             if !result { failed += 1 }
             print("  \(result ? "ok  " : "FAIL")  \(t.session.provider.displayName): \(words)")
-            if !result { print("        asked: \(t.asked), files: \(t.files.sorted()), ends: \(t.ends), errors: \(t.errors)") }
+            if !result { print("        asked: \(t.asked.map { "\($0.wish): \($0.detail)" }), files: \(t.files.sorted()), ends: \(t.ends), errors: \(t.errors)")
+                for one in record where one.from === t.session.process && !one.line.contains("agent_message_chunk") && !one.line.contains("commands_update") {
+                    print("        " + one.line.prefix(400))
+                }
+            }
             t.session.terminate()
             try? FileManager.default.removeItem(at: t.folder)
         }

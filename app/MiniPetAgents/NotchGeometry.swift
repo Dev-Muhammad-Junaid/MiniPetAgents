@@ -80,9 +80,12 @@ struct NotchGeometry: Equatable {
                height: housing == .notch ? band + 6 : max(38, band + 6))
     }
 
+    /// The most the shelf may take. Whatever is in it has to fit in this, since
+    /// a button beyond the edge can't be clicked.
+    var tallest: CGFloat { min(574, screen.height * 0.85 - topInset) }
+
     func expandedSize(height: CGFloat) -> CGSize {
-        CGSize(width: min(Self.expandedWidth, screen.width - 32),
-               height: min(height, screen.height * 0.7))
+        CGSize(width: min(Self.expandedWidth, screen.width - 32), height: min(height, tallest))
     }
 
     /// The shelf's rectangle on screen for a size: centred on the housing and
