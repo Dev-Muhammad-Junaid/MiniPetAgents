@@ -38,7 +38,7 @@ fail the run.
 ## 1. Version
 
 Bump `MARKETING_VERSION` in `app/MiniPetAgents.xcodeproj/project.pbxproj`
-(currently `0.1`) and commit.
+(currently `0.2`) and commit.
 
 ## 2. Build and sign
 
