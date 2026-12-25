@@ -122,6 +122,14 @@ enum NotchSelfTest {
         // It lands well within a second, or a little later on a busy Mac.
         for _ in 0..<40 where c.model.flight != nil { wait(0.1) }
         expect(c.model.flight == nil, "the travelling pet has landed")
+        if let first = c.model.front?.id, c.model.pets.count > 1 {
+            c.model.step(1)
+            for _ in 0..<40 where c.model.carousel.isMoving { wait(0.1) }
+            wait(0.05)
+            expect(c.model.front?.id != first && c.model.talk.pet == c.model.front?.id, "the words have followed the row to the next pet")
+            c.model.bringToFront(first)
+            expect(c.model.talk.pet == first, "and change at once when the row does not move")
+        }
         c.dismiss()
         wait(0.9)
         expect(c.panel?.isVisible == false, "closed, the window is gone from the screen")

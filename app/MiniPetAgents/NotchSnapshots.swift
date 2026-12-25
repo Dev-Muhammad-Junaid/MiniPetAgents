@@ -33,6 +33,7 @@ enum NotchSnapshots {
                   front: Int = 0, _ set: (NotchModel) -> Void = { _ in }) {
             let model = NotchModel(geometry: g)
             model.isDemo = false
+            model.actions.frontChanged = { [weak model] in model?.talk = .init(pet: model?.front?.id) }
             NotchDemoData.fill(model, front: pet(front))
             model.stage = stage
             set(model)
@@ -139,8 +140,9 @@ enum NotchSnapshots {
     /// and this shows each step of it.
     ///
     /// With no folder (`--time-notch`) nothing is drawn. It reports instead how
-    /// long the main thread was busy in each act, which is what makes an
-    /// animation stutter.
+    /// long the main thread worked on each picture. The first one of an act is
+    /// how long a click waits for its answer, and any heavy one after that is a
+    /// stutter.
     ///
     /// `only` films some of the acts, by number, and hurries through the rest.
     static func film(into folder: URL?, only: Set<Int> = []) {
@@ -185,15 +187,15 @@ enum NotchSnapshots {
                 exit(ok ? 0 : 1)
             }
             let (name, act, length) = acts.removeFirst()
-            let began = CACurrentMediaTime(), before = spent()
+            let began = CACurrentMediaTime()
             if folder != nil, !only.isEmpty, !only.contains(Int(name.prefix { $0.isNumber }) ?? 0) {
                 NotchMotion.slowdown = 1
                 act()
                 return DispatchQueue.main.asyncAfter(deadline: .now() + 0.7, execute: next)
             }
-            if folder != nil { NotchMotion.slowdown = 8 }
+            guard folder != nil else { return time(name, act, for: length, then: next) }
+            NotchMotion.slowdown = 8
             act()
-            guard folder != nil else { return time(name, first: spent() - before, for: length, then: next) }
             var frame = 0
             Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { t in
                 let at = (CACurrentMediaTime() - began) / NotchMotion.slowdown
@@ -231,18 +233,49 @@ enum NotchSnapshots {
         return Double(t.tv_sec) * 1000 + Double(t.tv_nsec) / 1_000_000
     }
 
-    /// Measure each pass of the run loop, from waking up to going back to
-    /// sleep: the work a frame has to wait for.
-    private static func time(_ name: String, first: Double, for length: TimeInterval, then next: @escaping () -> Void) {
-        var woke = spent(), work: [Double] = []
-        let watch = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity([.afterWaiting, .beforeWaiting]).rawValue, true, .max) { _, what in
-            if what == .afterWaiting { woke = spent() } else { work.append(spent() - woke) }
+    /// Asked to draw 120 times a second, as a pet on a display is, it notes what
+    /// the main thread did for each picture. The passes of the run loop would not
+    /// tell: a picture can take one of them, or three.
+    private final class Shutter: NSView {
+        private(set) var work: [Double] = []
+        private var before = 0.0, clock: Timer?
+
+        override var wantsUpdateLayer: Bool { true }
+        override func updateLayer() {
+            let now = NotchSnapshots.spent()
+            work.append(now - before)
+            before = now
         }
-        CFRunLoopAddObserver(CFRunLoopGetMain(), watch, .commonModes)
+
+        func open() {
+            work = []
+            before = NotchSnapshots.spent()
+            clock = Timer.scheduledTimer(withTimeInterval: 1.0 / 120, repeats: true) { [weak self] _ in self?.needsDisplay = true }
+        }
+
+        func close() { clock?.invalidate() }
+    }
+
+    private static let shutter: Shutter = {
+        let shutter = Shutter()
+        let window = NSWindow(contentRect: NSRect(x: (NSScreen.screens.map(\.frame.maxX).max() ?? 4_000) + 100, y: 0, width: 8, height: 8),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = shutter
+        shutter.wantsLayer = true
+        window.orderFrontRegardless()
+        windows.append(window)
+        return shutter
+    }()
+
+    private static func time(_ name: String, _ act: () -> Void, for length: TimeInterval, then next: @escaping () -> Void) {
+        shutter.open()
+        act()
         DispatchQueue.main.asyncAfter(deadline: .now() + length) {
-            CFRunLoopRemoveObserver(CFRunLoopGetMain(), watch, .commonModes)
-            print(String(format: "%-18@ start %5.1f ms   heaviest frame %5.1f ms   frames over 8.3 ms: %2d of %2d   total %4.0f ms",
-                         name as NSString, first, work.max() ?? 0, work.filter { $0 > 8.3 }.count, work.count, first + work.reduce(0, +)))
+            shutter.close()
+            let rest = shutter.work.dropFirst()
+            print(String(format: "%-18@ first picture %5.1f ms   heaviest after it %5.1f ms   over 8.3 ms: %2d of %2d   total %4.0f ms",
+                         name as NSString, shutter.work.first ?? 0, rest.max() ?? 0, rest.filter { $0 > 8.3 }.count, rest.count,
+                         shutter.work.reduce(0, +)))
             fflush(stdout)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: next)
         }

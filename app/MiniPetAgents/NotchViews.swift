@@ -298,7 +298,7 @@ struct PetsView: View {
                             .lineLimit(1).truncationMode(.middle).frame(maxWidth: 320)
                         Capsule(style: .circular).fill(pet.status.color).frame(width: NotchTheme.heroRing, height: 3).padding(.top, 3)
                     }
-                    .followsRow(of: model)
+                    .followsRow(of: model, as: pet)
                     .accessibilityHidden(true)
                 }
             }
@@ -308,15 +308,15 @@ struct PetsView: View {
             // The light belongs to the stage the pet stands on.
             .clipShape(RoundedRectangle(cornerRadius: NotchTheme.cardRadius, style: .continuous))
 
-            if model.isPetOpen, let pet = model.front {
+            if model.isPetOpen, let pet = model.speaker {
                 Group {
-                    if let ask = model.frontAsk {
+                    if let ask = model.ask(of: pet) {
                         AskCard(model: model, pet: pet, ask: ask).id(ask.id)
                     } else {
                         PetDetail(model: model, pet: pet)
                     }
                 }
-                .followsRow(of: model)
+                .followsRow(of: model, as: pet)
                 .frame(height: model.detailHeight)
                 .notchCard()
                 .clipShape(RoundedRectangle(cornerRadius: NotchTheme.cardRadius, style: .continuous))
@@ -345,16 +345,19 @@ struct CarouselView: View {
             // Half way round a ring is where a pet would meet itself, so each
             // one has faded out by the time it gets there.
             let reach = model.carousel.isRing ? min(3.4, Double(model.pets.count) / 2) : 3.4
+            // Whoever comes in next is there before he can be seen, and not just
+            // when the front pet changes, which is work enough for one picture.
+            let edge = reach + (position == position.rounded() ? 0 : 0.3)
             ZStack {
                 hero(at: mid, offset: position - Double(centre))
                 ForEach(slots(around: centre), id: \.self) { slot in
                     let d = Double(slot) - position
                     let index = model.carousel.index(for: slot)
-                    if model.pets.indices.contains(index), abs(d) < reach {
+                    if model.pets.indices.contains(index), abs(d) < edge {
                         figure(model.pets[index], index: index, isFront: slot == centre)
                             .scaleEffect(Self.size(d) / NotchTheme.heroSize)
                             .opacity(model.flight?.pet == model.pets[index].id ? 0
-                                     : Self.opacity(d) * min(1, (reach - abs(d)) * 2))
+                                     : Self.opacity(d) * min(1, max(0, (reach - abs(d)) * 2)))
                             .position(x: mid.x + Self.travel(d), y: mid.y)
                             .zIndex(10 - abs(d))
                     }
@@ -364,7 +367,7 @@ struct CarouselView: View {
     }
 
     private func slots(around centre: Int) -> [Int] {
-        let all = (centre - 3)...(centre + 3)
+        let all = (centre - 4)...(centre + 4)
         return model.carousel.isRing ? Array(all) : all.filter { model.pets.indices.contains($0) }
     }
 
@@ -417,20 +420,22 @@ extension View {
     /// For whatever belongs to the pet in front: its name, its card, its chat.
     /// It travels with the row and has faded out by the time the next pet is
     /// nearer, so the words of two pets are never on top of each other.
-    func followsRow(of model: NotchModel) -> some View { modifier(FollowsRow(model: model)) }
+    func followsRow(of model: NotchModel, as pet: NotchModel.Pet) -> some View { modifier(FollowsRow(model: model, pet: pet.id)) }
 }
 
 private struct FollowsRow: ViewModifier {
-    let model: NotchModel
+    let model: NotchModel, pet: String
+    private struct Place: Equatable { let position: Double, pet: String, isFront: Bool }
 
+    /// The next pet's words take the place of the last one's while neither can be
+    /// seen. Building the whole card again for that would hold up the row at the
+    /// very moment it is fastest.
     func body(content: Content) -> some View {
-        let position = model.carousel.position, away = position.rounded() - position
+        let position = model.carousel.position, away = position.rounded() - position, isFront = model.front?.id == pet
         content
-            .id(model.front?.id)
-            .transition(.identity)
             .offset(x: CarouselView.travel(away))
-            .opacity(max(0, 1 - abs(away) * 2.2))
-            .transaction(value: position) { $0.animation = nil }
+            .opacity(isFront ? max(0, 1 - abs(away) * 2.2) : 0)
+            .transaction(value: Place(position: position, pet: pet, isFront: isFront)) { $0.animation = nil }
     }
 }
 

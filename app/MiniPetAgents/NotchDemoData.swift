@@ -114,7 +114,7 @@ enum NotchDemoData {
         model.rows = rows(for: pets)
         model.totals = ActivityStore.Totals(turns: 6, failures: 1, tokens: 36_500, costUSD: 0.43)
         model.plan = PlanUsage(fiveHour: .init(used: 0.38, resetsAt: nil), week: .init(used: 0.21, resetsAt: nil))
-        model.lines = lines(for: model.front)
+        model.talk = .init(pet: model.front?.id, lines: lines(for: model.front))
         model.asks = hasAnswered ? [] : pets.filter { $0.status == .needsYou }.map {
             NotchModel.Ask(pet: $0.id, request: PermissionRequest(
                 id: "demo-" + $0.id, provider: $0.provider, tool: "Bash",

@@ -19,19 +19,19 @@ struct ChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let pet = model.front {
+            if let pet = model.front, let speaker = model.speaker {
                 header(pet)
                 Rectangle().fill(Color.white.opacity(0.07)).frame(height: 1).padding(.horizontal, 16)
                 Group {
-                    if let elsewhere = pet.elsewhere { visiting(pet, elsewhere) }
-                    else if model.lines.isEmpty { greeting(pet) } else { transcript(pet) }
+                    if let elsewhere = speaker.elsewhere { visiting(speaker, elsewhere) }
+                    else if model.talk.lines.isEmpty { greeting(speaker) } else { transcript(speaker) }
                 }
-                .followsRow(of: model)
-                if let ask = model.frontAsk {
-                    AskCard(model: model, pet: pet, ask: ask).id(ask.id)
-                        .frame(height: min(model.detailHeight, 190)).padding(.horizontal, 12).padding(.bottom, 12)
-                } else if pet.elsewhere == nil {
-                    composer(pet)
+                .followsRow(of: model, as: speaker)
+                if let ask = model.ask(of: speaker) {
+                    AskCard(model: model, pet: speaker, ask: ask).id(ask.id)
+                        .frame(height: min(model.height(of: ask), 190)).padding(.horizontal, 12).padding(.bottom, 12)
+                } else if speaker.elsewhere == nil {
+                    composer(speaker)
                 }
             }
         }
@@ -39,7 +39,7 @@ struct ChatView: View {
         .notchCard()
         .clipShape(RoundedRectangle(cornerRadius: NotchTheme.cardRadius, style: .continuous))
         .onAppear { isTyping = true }
-        .onChange(of: model.front?.id) { isTyping = true }
+        .onChange(of: model.talk.pet) { if !isTyping { isTyping = true } }
     }
 
     private func header(_ pet: NotchModel.Pet) -> some View {
@@ -56,7 +56,7 @@ struct ChatView: View {
                         .font(.system(size: 11)).foregroundStyle(NotchTheme.muted).lineLimit(1).truncationMode(.middle)
                 }
             }
-            .followsRow(of: model)
+            .followsRow(of: model, as: pet)
             Spacer()
             if model.pets.count > 1 {
                 IconButton(symbol: "chevron.left", label: "Previous pet", size: 28) { model.step(-1) }
@@ -103,8 +103,8 @@ struct ChatView: View {
         ScrollViewReader { scroller in
             ScrollView {
                 LazyVStack(spacing: 8) {
-                    ForEach(model.lines) { ChatLineView(line: $0) }
-                    if pet.status == .working, model.lines.last?.kind != .reply {
+                    ForEach(model.talk.lines) { ChatLineView(line: $0) }
+                    if pet.status == .working, model.talk.lines.last?.kind != .reply {
                         HStack(spacing: 7) {
                             PulseDot(tint: NSColor(hex: pet.status.hex), isPulsing: true).frame(width: 7, height: 7)
                             Text("\(pet.word)…").font(.system(size: 12, weight: .medium)).foregroundStyle(NotchTheme.muted)
@@ -112,12 +112,16 @@ struct ChatView: View {
                         }
                         .padding(.horizontal, 4)
                     }
-                    Color.clear.frame(height: 1).id("end")
+                    // The space below the last line belongs to the end, or it
+                    // would be left out when scrolling there.
+                    Color.clear.frame(height: 13).id("end")
                 }
-                .padding(.horizontal, 16).padding(.vertical, 12)
+                .padding(.horizontal, 16).padding(.top, 12)
             }
+            // Every conversation is read from its own end.
+            .id(pet.id)
             .defaultScrollAnchor(.bottom)
-            .onChange(of: model.lines) { scroller.scrollTo("end", anchor: .bottom) }
+            .onChange(of: model.talk) { scroller.scrollTo("end", anchor: .bottom) }
         }
         .frame(maxHeight: .infinity)
     }

@@ -79,6 +79,13 @@ final class NotchModel {
         let text: String
     }
 
+    /// What was said, and with which pet, so that nobody's words are ever shown
+    /// as another's.
+    struct Talk: Equatable {
+        var pet: String?
+        var lines: [Line] = []
+    }
+
     struct Ask: Identifiable {
         let pet: String
         let request: PermissionRequest
@@ -155,7 +162,7 @@ final class NotchModel {
     var awayCount = 0
     var rows: [Row] = []
     var totals = ActivityStore.Totals()
-    var lines: [Line] = []
+    var talk = Talk()
     var asks: [Ask] = []
     var notice: Notice?
     var plan: PlanUsage?
@@ -173,7 +180,13 @@ final class NotchModel {
         pets.indices.contains(selection) ? pets[selection] : nil
     }
 
-    var frontAsk: Ask? { asks.first { $0.pet == front?.id } }
+    var frontAsk: Ask? { front.flatMap(ask) }
+
+    /// Whose card and words are on show: the pet in front, except in the one
+    /// picture where the row has reached the next pet and the words have not.
+    var speaker: Pet? { pets.first { $0.id == talk.pet } ?? front }
+
+    func ask(of pet: Pet) -> Ask? { asks.first { $0.pet == pet.id } }
 
     /// The pet the closed shelf speaks for: whoever caused the notice, else
     /// whoever most needs attention, else the one last chosen.
@@ -245,7 +258,10 @@ final class NotchModel {
 
     var detailHeight: CGFloat {
         if greeting != nil, !isPetOpen { return 132 }
-        guard let ask = frontAsk else { return 132 }
+        return frontAsk.map(height) ?? 132
+    }
+
+    func height(of ask: Ask) -> CGFloat {
         switch ask.request.kind {
         case .tool:             return 158
         case .plan:             return 250

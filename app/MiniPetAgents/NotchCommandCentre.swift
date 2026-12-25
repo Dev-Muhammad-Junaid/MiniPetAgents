@@ -501,11 +501,20 @@ final class NotchCommandCentre: NSObject {
         updateHold()
     }
 
-    /// The messages change in the same instant as the pet. If they waited for
-    /// the row to rest, one pet's name would stand over another's words.
     private func loadLines() {
-        set(\.lines, model.isDemo ? NotchDemoData.lines(for: model.front)
-            : model.front.map { $0.elsewhere == nil ? NotchModel.lines(from: PetConversation.of($0.id)) : [] } ?? [])
+        let pet = model.front
+        set(\.talk, .init(pet: pet?.id, lines: model.isDemo ? NotchDemoData.lines(for: pet)
+            : pet.map { $0.elsewhere == nil ? NotchModel.lines(from: PetConversation.of($0.id)) : [] } ?? []))
+    }
+
+    /// Another pet is in front, and its card and words come one picture later.
+    /// All of a pet at once is more than one picture has time for, and halfway
+    /// between two pets there are no words to be seen.
+    private func follow() {
+        guard model.carousel.isMoving || isSwiping else { return loadLines() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in
+            withAnimation(NotchMotion.morph) { self?.loadLines() }
+        }
     }
 
     /// Assigning an equal value would still redraw everything that reads it.
@@ -626,7 +635,7 @@ final class NotchCommandCentre: NSObject {
         }
         model.actions.layoutChanged = { [weak self] in self?.layoutChanged() }
         model.actions.carouselMoved = { [weak self] in self?.startSettling() }
-        model.actions.frontChanged = { [weak self] in self?.loadLines() }
+        model.actions.frontChanged = { [weak self] in self?.follow() }
         model.actions.callHome = { [weak self] in
             self?.controller?.callEveryoneHome()
             self?.refresh()
