@@ -80,7 +80,7 @@ the agents on your Mac and gives each one a pet.
 
 ## The pets
 
-![Pip, Moss, Ember, Iris and Bolt](docs/pets.png)
+![Pip, Moss, Ember, Iris and Bolt](docs/pets.webp)
 
 Pip, Moss, Ember, Iris and Bolt were made for this app. Each is one shape, one
 material and two eyes, and the app draws them live instead of playing pictures.
@@ -96,7 +96,8 @@ scripts/make-pets.sh film moss.png moss "rest>work@0.4>done@1.5"
 ```
 
 `scripts/make-pets.sh` on its own makes their sprite sheets, for Codex and other
-apps that show petdex pets, and the app's icon. All of it needs only Xcode.
+apps that show petdex pets, the app's icon and the picture above. All of it
+needs only Xcode, and `ffmpeg` for whatever moves.
 
 Press **+** in the notch to add them, or to search the thousands of pets on
 [petdex](https://petdex.dev). Those belong to the people who made them and are

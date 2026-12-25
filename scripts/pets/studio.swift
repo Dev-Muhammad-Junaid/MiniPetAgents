@@ -3,10 +3,11 @@
 //
 //     studio sheet <folder> [pet]                  the usual 8 by 9 sheet, for any app that shows petdex pets
 //     studio icon <folder>                         the layers of the app's icon
-//     studio family <picture.png>                  everyone together, for the README
+//     studio family <picture.webp>                 everyone together, for the README. A .png is one still picture
 //     studio pose <picture.png> <size> name=number ...     one picture with any setting of Pose, `icon=1` for the icon
 //     studio film <picture.png> <pet,pet|all> "rest>work@0.4>done@1.5" [seconds] [size]
 //                                                  frames side by side, to judge a movement by eye
+//     studio movie <film.mp4>                      the close-up film, see movie.swift
 import AppKit
 import Metal
 
@@ -16,13 +17,14 @@ import Metal
     static let device = MTLCreateSystemDefaultDevice()!
 
     static func main() throws {
-        guard args.count > 1 else { return print("studio sheet|icon|family|pose|film …  see scripts/pets/studio.swift") }
+        guard args.count > 1 else { return print("studio sheet|icon|family|pose|film|movie …  see scripts/pets/studio.swift") }
         guard PuppetRenderer.settings(in: shader) == Pose.names else { print("Pose is not the same in Pets.msl and Puppet.swift."); exit(1) }
         switch args[0] {
         case "sheet": for who in LivePet.allCases where args.count < 3 || args[2] == who.name { try sheet(who, in: args[1]) }
         case "icon": try icon(in: args[1])
         case "family": try family()
         case "film": try film()
+        case "movie": try movie()
         default: try pose()
         }
     }
@@ -66,26 +68,32 @@ import Metal
         }
     }
 
+    /// Everyone at something else, over and over. One picture, or a moving one if its name ends in .webp.
     static func family() throws {
-        let draw = try painter(), w = 1600, h = 560, c = canvas(w, h)
-        c.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: w, height: h), cornerWidth: 44, cornerHeight: 44, transform: nil))
-        c.setFillColor(CGColor(srgbRed: 0.055, green: 0.055, blue: 0.063, alpha: 1)); c.fillPath()
-        func write(_ text: String, _ size: CGFloat, _ weight: NSFont.Weight, _ gray: CGFloat, _ x: CGFloat, _ y: CGFloat) {
-            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: NSColor(white: gray, alpha: 1)]))
-            c.textPosition = CGPoint(x: x - CTLineGetTypographicBounds(line, nil, nil, nil) / 2, y: y); CTLineDraw(line, c)
+        let draw = try painter(), w = 1600, h = 560, rate: Float = 20, size: CGFloat = 360
+        let scenes: [(who: LivePet, act: Act, says: String)] = [(.pip, .work, "working"), (.moss, .wave, "says hello"), (.ember, .ask, "needs you"), (.iris, .done, "all done"), (.bolt, .sleep, "asleep")]
+        let turns = scenes.map { Puppet.loop($0.who, $0.act, count: Int($0.act.period * rate)) }
+        func picture(_ n: Int) -> CGContext {
+            let c = canvas(w, h)
+            c.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: w, height: h), cornerWidth: 44, cornerHeight: 44, transform: nil))
+            c.setFillColor(CGColor(srgbRed: 0.055, green: 0.055, blue: 0.063, alpha: 1)); c.fillPath()
+            for (i, scene) in scenes.enumerated() {
+                let x = 800 + CGFloat(i - 2) * 300, pose = PetFit.window.pose(turns[i][n % turns[i].count], height: size, in: CGSize(width: size, height: size), scale: 1)
+                c.draw(draw.picture(pose)!, in: CGRect(x: x - size / 2, y: 128, width: size, height: size))
+                write(scene.who.name.capitalized, 34, .semibold, CGColor(gray: 1, alpha: 1), x, 92, c); write(scene.says, 24, .regular, CGColor(gray: 0.56, alpha: 1), x, 52, c)
+            }
+            return c
         }
-        let scenes: [(who: LivePet, act: Act, at: Float, says: String)] = [
-            (.pip, .work, 2.10, "working"), (.moss, .wave, 0.52, "says hello"), (.ember, .ask, 1.75, "needs you"), (.iris, .done, 0.66, "all done"), (.bolt, .sleep, 3.4, "asleep")]
-        for (i, scene) in scenes.enumerated() {
-            let x = 800 + CGFloat(i - 2) * 300, size = 360.0
-            var puppet = Puppet(scene.who); puppet.isFree = false
-            for _ in 0..<60 { puppet.step(1 / 60) }
-            puppet.perform(scene.act)
-            for _ in 0..<Int(scene.at * 60) { puppet.step(1 / 60) }
-            c.draw(draw.picture(PetFit.window.pose(puppet.pose, height: size, in: CGSize(width: size, height: size), scale: 1))!, in: CGRect(x: x - size / 2, y: 128, width: size, height: size))
-            write(scene.who.name.capitalized, 34, .semibold, 1, x, 92); write(scene.says, 24, .regular, 0.56, x, 52)
-        }
-        save(c.makeImage()!, args[1])
+        guard args[1].hasSuffix(".webp") else { return save(picture(27).makeImage()!, args[1]) }
+        // The slowest of them takes 4.8 seconds, and every other act fits into that.
+        let film = try Film(to: args[1], width: w, height: h, rate: Int(rate))
+        for n in 0..<96 { film.add(picture(n)) }
+        try film.finish()
+    }
+
+    static func write(_ text: String, _ size: CGFloat, _ weight: NSFont.Weight, _ ink: CGColor, _ x: CGFloat, _ y: CGFloat, _ c: CGContext) {
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: NSColor(cgColor: ink)!]))
+        c.textPosition = CGPoint(x: x - CTLineGetTypographicBounds(line, nil, nil, nil) / 2, y: y); CTLineDraw(line, c)
     }
 
     // MARK: To look at
@@ -126,5 +134,25 @@ import Metal
         for (i, picture) in pictures.enumerated() { c.draw(picture, in: CGRect(x: size * (i % across), y: size * (down - 1 - i / across), width: size, height: size)) }
         save(c.makeImage()!, args[1])
         print("\(pictures.count) frames, \(across) to a second, one row is one second")
+    }
+}
+
+/// Pictures in, a film out. The name says what kind.
+final class Film {
+    private let ffmpeg = Process(), pipe = Pipe()
+    init(to path: String, width: Int, height: Int, rate: Int) throws {
+        ffmpeg.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        ffmpeg.arguments = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "\(width)x\(height)", "-r", "\(rate)", "-i", "-"]
+            + (path.hasSuffix(".webp") ? ["-c:v", "libwebp_anim", "-q:v", "70", "-compression_level", "4", "-loop", "0", "-pix_fmt", "yuva420p", path]
+               // A little grain, or soft grounds would show steps.
+               : ["-vf", "noise=alls=3:allf=t,scale=out_color_matrix=bt709:out_range=tv", "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p",
+                  "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-movflags", "+faststart", path])
+        ffmpeg.standardInput = pipe
+        try ffmpeg.run()
+    }
+    func add(_ c: CGContext) { pipe.fileHandleForWriting.write(Data(bytesNoCopy: c.data!, count: c.bytesPerRow * c.height, deallocator: .none)) }
+    func finish() throws {
+        try pipe.fileHandleForWriting.close(); ffmpeg.waitUntilExit()
+        guard ffmpeg.terminationStatus == 0 else { print("ffmpeg could not make the film"); exit(1) }
     }
 }
