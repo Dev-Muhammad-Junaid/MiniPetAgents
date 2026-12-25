@@ -1,0 +1,7 @@
+{
+  "description": "Every colour at once. Winks when nobody is looking.",
+  "displayName": "Iris",
+  "id": "iris",
+  "spritesheetPath": "spritesheet.png",
+  "live": "iris"
+}

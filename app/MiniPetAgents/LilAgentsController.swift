@@ -1,20 +1,21 @@
 import AppKit
 
-/// Drives the per-frame tick for every spawned pet, owns the dock-geometry
-/// math (kept verbatim from LilAgents), and dispatches placement work to
-/// each pet's `PlacementStrategy`.
+/// Drives the per-frame tick for every spawned pet, knows where the Dock is,
+/// and dispatches placement work to each pet's `PlacementStrategy`.
 final class PetAgentsController {
     var characters: [WalkerCharacter] = []
     /// One per spawned character. Owns the autonomous mood loop.
     private var planners: [String: BehaviorPlanner] = [:]
-    /// 60Hz tick driving placement updates. Timer is more reliable than
-    /// CVDisplayLink across power states and external displays.
-    private var tickTimer: Timer?
+    /// Moves the pets on the desktop, in time with the display.
+    private var link: CADisplayLink?
     /// Last computed dock geometry, exposed for `WalkerCharacter.handleDragRelease`
     /// so a drop on the dock can resume walking from the dropped x.
     var lastDockX: CGFloat = 0
     var lastDockWidth: CGFloat = 0
     var debugWindow: NSWindow?
+    /// The notch shelf. Created on start; it draws itself from the pets and
+    /// the activity feed, so the controller only has to keep it fed.
+    private(set) var notch: NotchCommandCentre?
     var pinnedScreenIndex: Int = -1
     private static let onboardingKey = "hasCompletedOnboarding"
     private var shiftFlagsLocalMonitor: Any?
@@ -25,8 +26,12 @@ final class PetAgentsController {
             spawn(pet: pet)
         }
 
-        startDisplayLink()
         setupDebugLine()
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+
+        let centre = NotchCommandCentre(controller: self)
+        notch = centre
+        centre.start()
 
         NotificationCenter.default.addObserver(forName: PetLibrary.layoutPreferencesDidChange,
                                                object: nil, queue: .main) { [weak self] _ in
@@ -34,7 +39,8 @@ final class PetAgentsController {
         }
 
         if !UserDefaults.standard.bool(forKey: Self.onboardingKey) {
-            triggerOnboarding()
+            UserDefaults.standard.set(true, forKey: Self.onboardingKey)
+            Welcome.begin(on: centre)
         }
 
         NotificationCenter.default.addObserver(forName: PetLibrary.didChange,
@@ -52,23 +58,26 @@ final class PetAgentsController {
 
     func spawn(pet: InstalledPet) {
         if characters.contains(where: { $0.petSlug == pet.slug }) { return }
-        let pack = pet.loadPack()
-        let char = WalkerCharacter(petSlug: pet.slug, petPack: pack)
+        // Our own pets are drawn as they move and need no pictures.
+        let char = WalkerCharacter(petSlug: pet.slug, petPack: LivePet.of(pet.slug) == nil ? pet.loadPack() : nil)
         char.controller = self
         char.placement = pet.placement
         char.providerOverride = pet.providerOverride
-        // Spread spawn positions so multiple pets don't overlap on day one.
-        char.positionProgress = CGFloat.random(in: 0.15...0.85)
+        // Of a few places on the Dock, the one with most room around it.
+        let taken = characters.map(\.positionProgress)
+        func room(_ at: CGFloat) -> CGFloat { taken.map { abs($0 - at) }.min() ?? 1 }
+        char.positionProgress = (0..<8).map { _ in CGFloat.random(in: 0.08...0.92) }.max { room($0) < room($1) } ?? 0.5
         char.pauseEndTime = CACurrentMediaTime() + Double.random(in: 0.5...3.5)
         char.setup()
+        if char.placement == .notch { char.window?.orderOut(nil) }
         characters.append(char)
         planners[char.petSlug] = BehaviorPlanner(pet: char)
+        updateTicking()
     }
 
     func despawn(slug: String) {
         guard let idx = characters.firstIndex(where: { $0.petSlug == slug }) else { return }
         let char = characters[idx]
-        char.session?.terminate()
         char.popoverWindow?.orderOut(nil)
         char.thinkingBubbleWindow?.orderOut(nil)
         char.window?.orderOut(nil)
@@ -77,6 +86,64 @@ final class PetAgentsController {
         // Free the decoded sprite sheet — next spawn will reload from disk
         // (now PNG-cached after first decode).
         PetLibrary.shared.pet(slug: slug)?.releasePack()
+        updateTicking()
+    }
+
+    // MARK: - Moving house
+
+    /// Send a pet to the desktop, or bring it back to the notch.
+    func move(slug: String, to place: PlacementMode) {
+        guard let pet = PetLibrary.shared.pet(slug: slug) else { return }
+        // Coming in, a pet keeps its place on the desktop for next time.
+        if place != .notch { pet.placement = place }
+        pet.isSpawned = place != .notch
+        if place == .notch { despawn(slug: slug) }
+        else if characters.contains(where: { $0.petSlug == slug }) { refreshPet(slug: slug) }
+        else { spawn(pet: pet) }
+        notch?.refresh()
+    }
+
+    func callEveryoneHome() {
+        characters.map(\.petSlug).forEach { move(slug: $0, to: .notch) }
+    }
+
+    /// The pet's agent changed, so its old session and chat window are stale.
+    func providerChanged(slug: String) {
+        PetConversation.of(slug).reset()
+        guard let char = characters.first(where: { $0.petSlug == slug }) else { return }
+        char.providerOverride = PetLibrary.preferredProvider(for: slug)
+        char.popoverWindow?.orderOut(nil)
+        char.popoverWindow = nil
+        char.terminalView = nil
+    }
+
+    /// The agent used by every pet that has not been given one of its own.
+    func defaultProviderChanged() {
+        PetLibrary.shared.pets.filter { $0.providerOverride == nil }.forEach { providerChanged(slug: $0.slug) }
+        notch?.refresh()
+    }
+
+    /// Restyle the chat windows of pets on the desktop, open ones included.
+    func useChatStyle(_ theme: PopoverTheme) {
+        PopoverTheme.current = theme
+        for char in characters {
+            let wasOpen = char.isIdleForPopover
+            char.popoverWindow?.orderOut(nil)
+            char.popoverWindow = nil
+            char.terminalView = nil
+            char.thinkingBubbleWindow = nil
+            guard wasOpen else { continue }
+            char.createPopoverWindow()
+            if let session = char.session, !session.history.isEmpty { char.terminalView?.replayHistory(session.history) }
+            char.updatePopoverPosition()
+            char.popoverWindow?.orderFrontRegardless()
+        }
+    }
+
+    /// Choose the display the notch and the pets use. -1 means automatic.
+    func pin(_ index: Int) {
+        pinnedScreenIndex = index
+        notch?.screensChanged()
     }
 
     func refreshPet(slug: String) {
@@ -85,6 +152,15 @@ final class PetAgentsController {
         char.placement = pet.placement
         char.providerOverride = pet.providerOverride
         char.applyDisplaySizeFromLibrary()
+        // The per-tick loop only visits pets whose window is visible, so a pet
+        // coming back out of the notch has to be re-shown here — its strategy
+        // will never run again on its own.
+        if pet.placement == .notch {
+            char.window?.orderOut(nil)
+        } else if char.window?.isVisible == false {
+            char.window?.orderFrontRegardless()
+        }
+        updateTicking()
     }
 
     /// Re-apply size after prefs change.
@@ -94,22 +170,19 @@ final class PetAgentsController {
         }
     }
 
+    /// A pet on the desktop talks from its own window, the rest from the notch.
     func openChat(slug: String) {
-        guard let char = characters.first(where: { $0.petSlug == slug }) else { return }
-        char.openPopover(multiWindow: false)
+        if let char = characters.first(where: { $0.petSlug == slug }), char.placement != .notch {
+            char.openPopover(multiWindow: false)
+        } else {
+            notch?.open(pet: slug, mode: .chat)
+        }
     }
 
-    /// Send a single prompt to every spawned pet (broadcast).
+    /// Ask every pet the same thing. With pets on the desktop, only those.
     func broadcast(message: String) {
-        for char in characters {
-            // ensureSession wires callbacks + history persistence; previously
-            // broadcast created bare sessions whose output went nowhere.
-            char.ensureSession()
-            char.session?.send(message: message)
-            // Sessions append the user message synchronously; refresh any
-            // open transcript so the broadcast prompt is visible.
-            char.terminalView?.replayHistory(char.session?.history ?? [])
-        }
+        let slugs = characters.isEmpty ? PetLibrary.shared.pets.map(\.slug) : characters.map(\.petSlug)
+        slugs.forEach { PetConversation.of($0).send(message) }
     }
 
     func notifyTurnComplete(_ char: WalkerCharacter?) {
@@ -125,32 +198,6 @@ final class PetAgentsController {
         for char in characters where !validSlugs.contains(char.petSlug) {
             despawn(slug: char.petSlug)
         }
-    }
-
-    // MARK: - Onboarding
-
-    private func triggerOnboarding() {
-        // If no pets installed yet, prompt the gallery instead of a "hi" bubble.
-        if characters.isEmpty {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                PetGalleryWindowController.shared.show()
-            }
-            return
-        }
-        guard let first = characters.first else { return }
-        first.isOnboarding = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            first.currentPhrase = "hi!"
-            first.showingCompletion = true
-            first.completionBubbleExpiry = CACurrentMediaTime() + 600
-            first.showBubble(text: "hi!", isCompletion: true)
-            first.playCompletionSound()
-        }
-    }
-
-    func completeOnboarding() {
-        UserDefaults.standard.set(true, forKey: Self.onboardingKey)
-        characters.forEach { $0.isOnboarding = false }
     }
 
     // MARK: - Debug
@@ -173,67 +220,75 @@ final class PetAgentsController {
         win.setFrame(CGRect(x: dockX, y: dockTopY, width: dockWidth, height: 2), display: true)
     }
 
-    // MARK: - Dock Geometry (kept verbatim from LilAgents)
+    // MARK: - Where the Dock is
 
-    private func getDockIconArea(screenWidth: CGFloat) -> (x: CGFloat, width: CGFloat) {
-        let dockDefaults = UserDefaults(suiteName: "com.apple.dock")
-        let tileSize = CGFloat(dockDefaults?.double(forKey: "tilesize") ?? 48)
-        let slotWidth = tileSize * 1.25
+    private var dock: (width: CGFloat, read: CFTimeInterval) = (0, -99)
 
-        let persistentApps = dockDefaults?.array(forKey: "persistent-apps")?.count ?? 0
-        let persistentOthers = dockDefaults?.array(forKey: "persistent-others")?.count ?? 0
-        let showRecents = dockDefaults?.bool(forKey: "show-recents") ?? true
-        let recentApps = showRecents ? (dockDefaults?.array(forKey: "recent-apps")?.count ?? 0) : 0
-        let totalIcons = persistentApps + persistentOthers + recentApps
+    /// macOS does not say how wide the Dock is, so it is worked out from what is in
+    /// it. That changes rarely, and reading it is too much work for every tick.
+    private func dockWidth(at now: CFTimeInterval) -> CGFloat {
+        if now - dock.read > 3 { dock = (Self.dockWidth(from: UserDefaults(suiteName: "com.apple.dock")), now) }
+        return dock.width
+    }
 
-        var dividers = 0
-        if persistentApps > 0 && (persistentOthers > 0 || recentApps > 0) { dividers += 1 }
-        if persistentOthers > 0 && recentApps > 0 { dividers += 1 }
-        if showRecents && recentApps > 0 { dividers += 1 }
-
-        let dividerWidth: CGFloat = 12.0
-        var dockWidth = slotWidth * CGFloat(totalIcons) + CGFloat(dividers) * dividerWidth
-        dockWidth *= 1.1
-        let dockX = (screenWidth - dockWidth) / 2.0
-        return (dockX, dockWidth)
+    static func dockWidth(from settings: UserDefaults?) -> CGFloat {
+        func count(_ key: String) -> Int { settings?.array(forKey: key)?.count ?? 0 }
+        // Neither of these is stored until somebody changes it.
+        let tile = settings?.object(forKey: "tilesize") as? Double ?? 48, showsRecent = settings?.object(forKey: "show-recents") as? Bool ?? true
+        let apps = count("persistent-apps"), others = count("persistent-others"), recent = showsRecent ? count("recent-apps") : 0
+        let lines = (apps > 0 && others + recent > 0 ? 1 : 0) + (others > 0 && recent > 0 ? 1 : 0) + (recent > 0 ? 1 : 0)
+        return max((CGFloat(tile) * 1.25 * CGFloat(apps + others + recent) + 12 * CGFloat(lines)) * 1.1, 240)
     }
 
     // MARK: - Display Link / Tick
 
-    private func startDisplayLink() {
-        let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            self?.tick()
-        }
-        RunLoop.main.add(t, forMode: .common)
-        tickTimer = t
+    /// The tick moves pets around the desktop. With none out there it has
+    /// nothing to do sixty times a second, so it does not run.
+    private func updateTicking() {
+        let isNeeded = characters.contains { $0.placement != .notch }
+        guard isNeeded != (link != nil) else { return }
+        link?.invalidate()
+        link = nil
+        guard isNeeded, let screen = activeScreen ?? NSScreen.screens.first else { return }
+        link = screen.displayLink(target: self, selector: #selector(tick))
+        link?.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        link?.add(to: .main, forMode: .common)
+    }
+
+    /// The display it kept time with may be gone.
+    @objc private func screensChanged() {
+        link?.invalidate()
+        link = nil
+        updateTicking()
     }
 
     var activeScreen: NSScreen? {
         if pinnedScreenIndex >= 0, pinnedScreenIndex < NSScreen.screens.count {
             return NSScreen.screens[pinnedScreenIndex]
         }
-        return NSScreen.main
+        return NSScreen.screens.first(where: screenHasDock) ?? NSScreen.main
     }
 
     private func screenHasDock(_ screen: NSScreen) -> Bool {
         return screen.visibleFrame.origin.y > screen.frame.origin.y
     }
 
-    func tick() {
+    @objc private func tick(_ link: CADisplayLink) {
         guard let screen = activeScreen else { return }
-
-        let screenWidth = screen.frame.width
+        // When this will be seen, so that steps are as even as the display's pictures.
+        let now = link.targetTimestamp
         let dockX: CGFloat
         let dockWidth: CGFloat
         let dockTopY: CGFloat
 
         if screenHasDock(screen) {
-            (dockX, dockWidth) = getDockIconArea(screenWidth: screenWidth)
+            dockWidth = min(self.dockWidth(at: now), screen.frame.width)
+            dockX = screen.frame.midX - dockWidth / 2
             dockTopY = screen.visibleFrame.origin.y
         } else {
             let margin: CGFloat = 40.0
             dockX = screen.frame.origin.x + margin
-            dockWidth = screenWidth - margin * 2
+            dockWidth = screen.frame.width - margin * 2
             dockTopY = screen.frame.origin.y
         }
 
@@ -241,7 +296,6 @@ final class PetAgentsController {
         lastDockX = dockX
         lastDockWidth = dockWidth
 
-        let now = CACurrentMediaTime()
         let context = PlacementContext(
             screen: screen,
             dockX: dockX,
@@ -288,11 +342,8 @@ final class PetAgentsController {
             strat.update(char, context: context)
         }
 
-        // Per-tick refresh of the sprite transform (flip + hover wave + bump
-        // squash). Doing this once at the end of the tick — rather than at
-        // every state change — means hover/bump animations are continuous
-        // and we don't need each placement strategy to remember to call it.
-        for char in activeChars { char.applySpriteTransform(now: now) }
+        // Once everybody is where they belong, our own pets act on it.
+        for char in activeChars { char.tickFigure() }
 
         // (Pets pass through each other on the dock — no greet-on-collision,
         //  no sibling separation.)
@@ -313,7 +364,7 @@ final class PetAgentsController {
     }
 
     deinit {
-        tickTimer?.invalidate()
+        link?.invalidate()
         if let shiftFlagsLocalMonitor {
             NSEvent.removeMonitor(shiftFlagsLocalMonitor)
         }

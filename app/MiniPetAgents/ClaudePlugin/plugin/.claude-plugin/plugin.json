@@ -1,0 +1,8 @@
+{
+  "name": "mini-pet-agents",
+  "version": "1.0.0",
+  "description": "Shows your sessions in the notch and lets you answer them there.",
+  "author": { "name": "Mini Pet Agents" },
+  "homepage": "https://github.com/Dev-Muhammad-Junaid/MiniPetAgents",
+  "license": "MIT"
+}

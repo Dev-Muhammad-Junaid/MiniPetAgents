@@ -1,201 +1,30 @@
 import Foundation
 
-class CursorSession: AgentSession {
-    private var process: Process?
-    private var outputPipe: Pipe?
-    private var errorPipe: Pipe?
-    private var lineBuffer = ""
-    private(set) var isRunning = false
-    private(set) var isBusy = false
-    /// Chat id captured from the first turn's `session_id`; used with
-    /// `--resume` so follow-up messages keep conversation context.
-    private var chatId: String?
-    private static var binaryPath: String?
+final class CursorSession: OneShotSession {
+    /// Whether anything has been said since the last message was sent.
+    private var hasSpoken = false
 
-    var onText: ((String) -> Void)?
-    var onError: ((String) -> Void)?
-    var onToolUse: ((String, [String: Any]) -> Void)?
-    var onToolResult: ((String, Bool) -> Void)?
-    var onSessionReady: (() -> Void)?
-    var onTurnComplete: (() -> Void)?
-    var onProcessExit: (() -> Void)?
-    var onUsage: ((String) -> Void)?
-    var onProviderCommands: (([String]) -> Void)?
+    convenience init() { self.init(.cursor) }
 
-    var history: [AgentMessage] = []
-    var workingDirectory: URL?
-    var model: String?
-
-    // MARK: - Lifecycle
-
-    func start() {
-        if Self.binaryPath != nil {
-            isRunning = true
-            onSessionReady?()
-            return
+    /// The message comes after "--", or one that starts with a dash would be
+    /// read as a flag.
+    override func arguments(for message: String) -> [String] {
+        hasSpoken = false
+        let allowed = switch access {
+        case .ask:   ["--mode", "ask"]
+        case .edits: ["--force", "--sandbox", "enabled"]
+        case .full:  ["--force"]
         }
-
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        // Cursor CLI installs as `cursor-agent` (and `agent` on newer builds)
-        // at ~/.local/bin, via: curl https://cursor.com/install -fsS | bash
-        ShellEnvironment.findBinary(name: "cursor-agent", fallbackPaths: [
-            "\(home)/.local/bin/cursor-agent",
-            "\(home)/.local/bin/agent"
-        ]) { [weak self] path in
-            guard let self = self else { return }
-
-            if let binaryPath = path {
-                Self.binaryPath = binaryPath
-                self.isRunning = true
-                self.onSessionReady?()
-                return
-            }
-
-            ShellEnvironment.findBinary(name: "agent", fallbackPaths: [
-                "\(home)/.local/bin/agent"
-            ]) { [weak self] fallbackPath in
-                guard let self = self else { return }
-                guard let binaryPath = fallbackPath else {
-                    let msg = "Cursor Agent not found.\n\n\(AgentProvider.cursor.installInstructions)"
-                    self.onError?(msg)
-                    self.history.append(AgentMessage(role: .error, text: msg))
-                    return
-                }
-                Self.binaryPath = binaryPath
-                self.isRunning = true
-                self.onSessionReady?()
-            }
-        }
+        return ["-p", "--output-format", "stream-json"] + allowed + (resumeId.map { ["--resume", $0] } ?? [])
+            + (model.map { ["--model", $0] } ?? []) + ["--", message]
     }
 
-    func send(message: String) {
-        guard isRunning, let binaryPath = Self.binaryPath else { return }
-        guard !isBusy else {
-            onError?("Cursor is still working on the previous message — please wait.")
-            return
-        }
-        isBusy = true
-        history.append(AgentMessage(role: .user, text: message))
-        lineBuffer = ""
-
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: binaryPath)
-        // Non-interactive print mode with structured NDJSON output.
-        // `--resume <chatId>` keeps context across turns; `--force` allows
-        // file edits without an interactive approval prompt.
-        var args = ["-p", "--output-format", "stream-json", "--force"]
-        if let chatId = chatId {
-            args += ["--resume", chatId]
-        }
-        if let model = model { args += ["--model", model] }
-        args.append(message)
-        proc.arguments = args
-        proc.currentDirectoryURL = workingDirectory ?? FileManager.default.homeDirectoryForCurrentUser
-        proc.environment = ShellEnvironment.processEnvironment()
-
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        // Never let the CLI inherit the app's stdin. An inherited terminal
-        // makes Node-based CLIs think they're interactive and try to render a
-        // TUI, which blows up with "Raw mode is not supported on the current
-        // process.stdin". We only ever want headless output here.
-        proc.standardInput = FileHandle.nullDevice
-        proc.standardOutput = outPipe
-        proc.standardError = errPipe
-
-        proc.terminationHandler = { [weak self] _ in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                self.process = nil
-                // Flush any remaining buffered output.
-                let tail = self.lineBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !tail.isEmpty {
-                    self.parseLine(tail)
-                    self.lineBuffer = ""
-                }
-                if self.isBusy {
-                    self.isBusy = false
-                    self.onTurnComplete?()
-                }
-                self.onProcessExit?()
-            }
-        }
-
-        outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                self.lineBuffer += text
-                while let nl = self.lineBuffer.range(of: "\n") {
-                    let line = String(self.lineBuffer[self.lineBuffer.startIndex..<nl.lowerBound])
-                    self.lineBuffer = String(self.lineBuffer[nl.upperBound...])
-                    self.parseLine(line)
-                }
-            }
-        }
-
-        errPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
-            DispatchQueue.main.async {
-                guard let text = meaningfulStderr(text) else { return }
-                if looksLikeAuthFailure(text) {
-                    self?.onError?(AgentProvider.cursor.notSignedInMessage)
-                } else {
-                    self?.onError?(text)
-                }
-            }
-        }
-
-        do {
-            try proc.run()
-            process = proc
-            outputPipe = outPipe
-            errorPipe = errPipe
-        } catch {
-            isBusy = false
-            let msg = "Failed to launch Cursor Agent: \(error.localizedDescription)"
-            onError?(msg)
-            history.append(AgentMessage(role: .error, text: msg))
-        }
+    override func listModels(completion: @escaping ([String]) -> Void) {
+        guard let path = ShellEnvironment.find(provider.binaryCandidates) else { return completion([]) }
+        captureModelList(binaryPath: path, arguments: ["--list-models"], environment: ShellEnvironment.processEnvironment(), completion: completion)
     }
 
-    func interrupt() {
-        guard isBusy, let proc = process else { return }
-        // Detach handlers so the kill doesn't fire onTurnComplete; the captured
-        // chatId is kept so the next message resumes this conversation.
-        proc.terminationHandler = nil
-        outputPipe?.fileHandleForReading.readabilityHandler = nil
-        errorPipe?.fileHandleForReading.readabilityHandler = nil
-        proc.terminate()
-        process = nil
-        lineBuffer = ""
-        isBusy = false
-    }
-
-    func terminate() {
-        outputPipe?.fileHandleForReading.readabilityHandler = nil
-        errorPipe?.fileHandleForReading.readabilityHandler = nil
-        process?.terminate()
-        process = nil
-        isRunning = false
-        isBusy = false
-        chatId = nil
-    }
-
-    /// Cursor exposes a headless model list; parse what it prints.
-    func listModels(completion: @escaping ([String]) -> Void) {
-        guard let path = Self.binaryPath else { completion([]); return }
-        captureModelList(binaryPath: path,
-                         arguments: ["--list-models"],
-                         environment: ShellEnvironment.processEnvironment(),
-                         completion: completion)
-    }
-
-    // MARK: - Output parsing (cursor-agent stream-json)
-
-    private func parseLine(_ line: String) {
+    override func parseLine(_ line: String) {
         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
@@ -207,9 +36,8 @@ class CursorSession: AgentSession {
             return
         }
 
-        // Every event carries the chat id; capture it for --resume.
         if let sid = json["session_id"] as? String, !sid.isEmpty {
-            chatId = sid
+            resumeId = sid
         }
 
         let type = json["type"] as? String ?? ""
@@ -228,6 +56,7 @@ class CursorSession: AgentSession {
                let content = message["content"] as? [[String: Any]] {
                 for block in content {
                     if block["type"] as? String == "text", let text = block["text"] as? String, !text.isEmpty {
+                        hasSpoken = true
                         history.append(AgentMessage(role: .assistant, text: text))
                         onText?(text)
                     }
@@ -261,24 +90,24 @@ class CursorSession: AgentSession {
             }
 
         case "result":
-            isBusy = false
-            if let resultText = json["result"] as? String, !resultText.isEmpty,
-               history.last?.text != resultText {
-                history.append(AgentMessage(role: .assistant, text: resultText))
+            // The result repeats everything already said this turn, joined up.
+            if let text = json["result"] as? String, !text.isEmpty, !hasSpoken {
+                if json["is_error"] as? Bool == true { fail(text) } else {
+                    history.append(AgentMessage(role: .assistant, text: text))
+                    onText?(text)
+                }
             }
             if let usage = json["usage"] as? [String: Any],
-               let note = formatUsageNote(
+               let spent = TurnUsage.reported(
                     inputTokens: usage["input_tokens"] as? Int ?? usage["inputTokens"] as? Int,
                     outputTokens: usage["output_tokens"] as? Int ?? usage["outputTokens"] as? Int,
                     costUSD: json["total_cost_usd"] as? Double) {
-                onUsage?(note)
+                onUsage?(spent)
             }
-            onTurnComplete?()
+            finish()
 
         case "error":
-            let msg = json["message"] as? String ?? json["error"] as? String ?? trimmed
-            onError?(msg)
-            history.append(AgentMessage(role: .error, text: msg))
+            fail(json["message"] as? String ?? json["error"] as? String ?? trimmed)
 
         default:
             break // ignore unknown structured events instead of dumping raw JSON

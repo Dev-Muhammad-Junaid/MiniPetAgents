@@ -1,6 +1,6 @@
 # Notch command centre — design language
 
-Derived by stepping through the reference clip frame by frame (John Bai's Mac
+Based on stills from a reference clip, one every four seconds (John Bai's Mac
 notch concept, executed for Grok Bot by @ab_workss). This records what the
 reference actually does, so decisions later are grounded rather than recalled.
 

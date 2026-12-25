@@ -116,7 +116,7 @@ final class PopoverResizeGrip: NSView {
 class WalkerCharacter {
     // MARK: - Identity
 
-    /// petdex slug, e.g. `noir-webling`. Empty for placeholder/onboarding.
+    /// petdex slug, e.g. `noir-webling`. Empty for a placeholder.
     let petSlug: String
     /// Optional bundled pet pack to render. When `nil`, the character renders
     /// a single placeholder sprite frame.
@@ -127,59 +127,55 @@ class WalkerCharacter {
 
     // MARK: - Sizing (global default + per-pet override in `PetLibrary`)
 
-    var displayHeight: CGFloat { PetLibrary.displayHeight(for: petSlug) }
+    /// Our own pets get a little more, because they jump inside their window.
+    var displayHeight: CGFloat { (PetLibrary.displayHeight(for: petSlug) * (LivePet.of(petSlug) == nil ? 1 : 1.2)).rounded() }
     var displayWidth: CGFloat { displayHeight }
+    /// How far up in its window the feet are, as a share of the height. A sheet has a margin under them.
+    var footing: CGFloat { LivePet.of(petSlug) == nil ? 0.15 : PetFit.window.ground }
+    /// Where the pet itself ends inside its window, when that is known. It bounces off a wall with its body, not with thin air.
+    private var body: CGRect {
+        let room = CGRect(x: 0, y: 0, width: displayWidth, height: displayHeight)
+        guard let who = LivePet.of(petSlug) else { return room }
+        let unit = displayHeight / PetFit.window.units, wide = 1.7 * unit
+        return CGRect(x: room.midX - wide / 2, y: footing * displayHeight, width: wide, height: (0.90 + CGFloat(who.top)) * unit)
+    }
 
-    // MARK: - Walk timing (kept compatible with LilAgents tunables)
-
-    /// Base walk-cycle duration (seconds). Effective duration = `videoDuration / walkSpeedMultiplier`.
-    let videoDuration: CFTimeInterval = 10.0
-    /// Per-tick scaling applied by placement strategies before consuming `videoDuration`.
-    /// Defaults to 1.0; pulled from `PetLibrary.resolvedWalkSpeed` each tick.
-    var walkSpeedMultiplier: Double = 1.0
-    var accelStart: CFTimeInterval = 3.0
-    var fullSpeedStart: CFTimeInterval = 3.75
-    var decelStart: CFTimeInterval = 7.5
-    var walkStop: CFTimeInterval = 8.25
-    var walkAmountRange: ClosedRange<CGFloat> = 0.25...0.5
     var yOffset: CGFloat = 0
-    var flipXOffset: CGFloat = 0
     /// Device RGB so `PopoverTheme.withCharacterColor` can read RGB components (`.gray` is grayscale and throws).
     var characterColor: NSColor = NSColor(red: 0.5, green: 0.5, blue: 0.5, alpha: 1)
 
     // MARK: - Walk state
 
-    var walkStartTime: CFTimeInterval = 0
-    /// Speed-scaled elapsed time for the current walk, integrated per tick as
-    /// `dt * walkSpeedMultiplier`. Decoupling from `(now - walkStartTime)`
-    /// prevents velocity jumps when the multiplier changes mid-walk.
-    var walkScaledElapsed: CFTimeInterval = 0
-    private var walkLastTickTime: CFTimeInterval = 0
+    /// How this pet's pace compares with the usual one, from Settings.
+    var walkSpeedMultiplier: Double = 1.0
+    /// The walk it is on: along the Dock from its left end, or across the display.
+    private var walk = Walk(from: .zero, to: .zero)
+    private var lastStep: CFTimeInterval = 0
+    var isWalkOver: Bool { walk.isOver }
     /// Debounce: timestamp at which `shouldHoldForActivity` first became true.
     /// Single-tick session-state churn won't freeze movement.
     private var holdRequestStart: CFTimeInterval?
     private static let holdDebounceWindow: CFTimeInterval = 0.2
+    /// Where it stands on the Dock, from 0 to 1, and how many points that is.
     var positionProgress: CGFloat = 0.0
+    private var dockLength: CGFloat = 0
     var isWalking = false
     var isPaused = true
     var pauseEndTime: CFTimeInterval = 0
     var goingRight = true
-    var walkStartPos: CGFloat = 0.0
-    var walkEndPos: CGFloat = 0.0
-    var currentTravelDistance: CGFloat = 500.0
-    var walkStartPixel: CGFloat = 0.0
-    var walkEndPixel: CGFloat = 0.0
-
-    /// Free-roam target (used by `PlacementMode.freeRoam`). nil means "pick one".
-    var roamTargetX: CGFloat?
-    var roamTargetY: CGFloat?
-    var roamY: CGFloat = 0
 
     // MARK: - Placement
 
     /// Per-pet placement preference. Defaults to dock.
     var placement: PlacementMode = .dock {
-        didSet { if placement != oldValue { stackCurrentY = -9999 } }
+        didSet {
+            guard placement != oldValue else { return }
+            stackCurrentY = -9999
+            // A walk along the Dock leads nowhere in the middle of the display.
+            isWalking = false
+            isPaused = true
+            pauseEndTime = min(pauseEndTime, CACurrentMediaTime() + 1)
+        }
     }
 
     /// True while the user is dragging the pet window. Skips per-tick placement
@@ -205,8 +201,6 @@ class WalkerCharacter {
     var stackIndex: Int = 0
     /// Actual on-screen Y used by StackPlacement for smooth lerp. -9999 = unset (snap on first tick).
     var stackCurrentY: CGFloat = -9999
-    /// ID of the currently active chat session (persisted to HistoryStore).
-    private var currentSessionId: String?
     var isBallistic: Bool = false
     private var ballisticVx: CGFloat = 0
     private var ballisticVy: CGFloat = 0
@@ -217,10 +211,6 @@ class WalkerCharacter {
     private static let ballisticRestitution: CGFloat = 0.7     // bounce energy retained on any wall
     private static let ballisticSettleSpeed: CGFloat = 60      // |v| below this → settle wherever the pet is
 
-    // MARK: - Onboarding
-
-    var isOnboarding = false
-
     // MARK: - Popover state
 
     var isIdleForPopover = false
@@ -229,28 +219,26 @@ class WalkerCharacter {
     weak var stopButton: NSButton?
     weak var workingDirButton: NSButton?
     weak var chatTitleLabel: NSTextField?
-    var session: (any AgentSession)?
-    var clickOutsideMonitor: Any?
+    /// The pet's conversation. Shared with the notch, so both show the same one.
+    var conversation: PetConversation { PetConversation.of(petSlug) }
+    var session: AgentSession? { conversation.session }
     var escapeKeyMonitor: Any?
-    var currentStreamingText = ""
     /// Slash commands advertised by the provider's CLI (from its init event).
-    var providerCommands: [String] = []
+    var providerCommands: [String] { conversation.commands }
     weak var controller: PetAgentsController?
     var themeOverride: PopoverTheme?
     var providerOverride: AgentProvider?
-    var resolvedProvider: AgentProvider {
-        let provider = providerOverride ?? AgentProvider.current
-        // Fall back to the default if a pet was pinned to a now-hidden provider.
-        return AgentProvider.selectableCases.contains(provider) ? provider : AgentProvider.current
-    }
+    var resolvedProvider: AgentProvider { providerOverride ?? AgentProvider.current }
     var isAgentBusy: Bool { session?.isBusy ?? false }
     var thinkingBubbleWindow: NSWindow?
     var clickAction: (() -> Void)?
     /// Window delegate that persists popover size on resize.
     private(set) lazy var popoverDelegate: PopoverWindowDelegate = PopoverWindowDelegate(slug: petSlug)
 
-    // MARK: - Sprite animator
+    // MARK: - Drawing the pet
 
+    /// One of our own pets, drawn live. Otherwise `animator` plays a sheet.
+    private var figure: PuppetFigure?
     private var animator: SpriteAnimator?
     /// Current high-level state. Drives which sprite frames play.
     /// Public read; private write — set via `setSpriteState(_:source:)` so the
@@ -258,36 +246,24 @@ class WalkerCharacter {
     private(set) var spriteState: PetState = .idle {
         didSet { if oldValue != spriteState { animator?.play(state: spriteState) } }
     }
+
     /// CACurrentMediaTime() of the last session-callback-induced state change.
     /// `BehaviorPlanner` waits a quiet window after this before picking new states.
     private(set) var lastSessionEventTime: CFTimeInterval = 0
-    /// CACurrentMediaTime() at which the current `.jumping` hop should end (0 = no hop).
-    var hopEndTime: CFTimeInterval = 0
-    /// Where the hop started, in window-frame coordinates. Used to interpolate the sin-curve y offset.
-    var hopBaseY: CGFloat = 0
     /// True while the cursor is over the pet. Drives a continuous wave-and-bounce.
     var isHovering: Bool = false
-    /// CACurrentMediaTime() at which hover began — phase reference for the sin curves.
-    var hoverStartTime: CFTimeInterval = 0
-    /// CACurrentMediaTime() at which the most recent edge-bump squash should end.
-    var bumpEndTime: CFTimeInterval = 0
-    private static let bumpDuration: CFTimeInterval = 0.25
     /// Last `notifyGreet` time, to suppress repeated triggers during one near-pass.
     var lastGreetTime: CFTimeInterval = 0
 
     enum SpriteStateSource {
         case session   // wired session callbacks (text/turnComplete/error/toolUse)
         case planner   // BehaviorPlanner
-        case ui        // popover open/close, drag, onboarding
+        case ui        // popover open/close, drag
     }
 
     /// Mutate `spriteState`. Records the last session-event time so the planner backs off.
     func setSpriteState(_ state: PetState, source: SpriteStateSource) {
         if source == .session { lastSessionEventTime = CACurrentMediaTime() }
-        if state == .jumping {
-            hopEndTime = CACurrentMediaTime() + 0.8
-            hopBaseY = window?.frame.origin.y ?? 0
-        }
         spriteState = state
     }
 
@@ -328,6 +304,7 @@ class WalkerCharacter {
     // MARK: - Setup
 
     func setup() {
+        conversation.observe(self) { [weak self] in self?.conversationDid($0) }
         spriteLayer = CALayer()
         spriteLayer.contentsGravity = .resizeAspect
         spriteLayer.backgroundColor = NSColor.clear.cgColor
@@ -350,7 +327,10 @@ class WalkerCharacter {
             "sublayers":  NSNull(),
         ]
 
-        if let pack = petPack {
+        if let who = LivePet.of(petSlug) {
+            figure = PuppetFigure(who, slug: petSlug, doing: .rest, fit: .window)
+            figure?.shadow = 0.34
+        } else if let pack = petPack {
             animator = SpriteAnimator(pack: pack, layer: spriteLayer)
             animator?.play(state: .idle)
         } else if let placeholder = NSImage(named: "PlaceholderPet") {
@@ -359,7 +339,7 @@ class WalkerCharacter {
 
         guard let screen = NSScreen.main else { return }
         let dockTopY = screen.visibleFrame.origin.y
-        let bottomPadding = displayHeight * 0.15
+        let bottomPadding = displayHeight * footing
         let y = dockTopY - bottomPadding + yOffset
 
         let contentRect = CGRect(x: 0, y: y, width: displayWidth, height: displayHeight)
@@ -382,10 +362,34 @@ class WalkerCharacter {
         hostView.wantsLayer = true
         hostView.layer?.backgroundColor = NSColor.clear.cgColor
         hostView.layer?.addSublayer(spriteLayer)
+        if let figure { hostView.layer?.addSublayer(figure.layer) }
 
         window.contentView = hostView
         window.orderFrontRegardless()
+        figure?.settle(in: hostView.bounds)
     }
+
+    /// What our own pets do on the desktop. They know more moves than the nine
+    /// rows of a sheet, and can tell working from waiting for an answer.
+    private var act: Act {
+        let way: Float = goingRight ? 1 : -1
+        if isShiftDraggingWindow { return .held }
+        if isBallistic { return .flung }
+        if !conversation.pending.isEmpty { return .ask }
+        if spriteState == .failed { return .fail }
+        if isAgentBusy { return .work }
+        if showingCompletion { return .done }
+        switch spriteState {
+        case .running: return isWalking ? .dash(way) : .rest
+        case .runRight, .runLeft: return isWalking ? (walkSpeedMultiplier > 1.5 ? .dash(way) : .walk(way)) : .rest
+        // With its chat open and nothing to do, it looks at you.
+        case .waiting, .review: return .rest
+        default: return Act(spriteState)
+        }
+    }
+
+    /// Called on every tick, after the pet has been moved.
+    func tickFigure() { figure?.perform(act) }
 
     /// Resize the pet window + layer when the user changes size prefs.
     func applyDisplaySizeFromLibrary() {
@@ -394,6 +398,7 @@ class WalkerCharacter {
         r.size = NSSize(width: displayWidth, height: displayHeight)
         win.setFrame(r, display: true)
         spriteLayer.frame = CGRect(x: 0, y: 0, width: displayWidth, height: displayHeight)
+        figure?.settle(in: spriteLayer.frame)
         updateFlip()
         updatePopoverPosition()
     }
@@ -458,11 +463,7 @@ class WalkerCharacter {
         if resolved != placement, let pet = PetLibrary.shared.pet(slug: petSlug) {
             pet.placement = resolved          // persists via UserDefaults
             placement = resolved
-            // FreeRoam needs a fresh roam target; dock will recompute progress.
-            roamTargetX = nil
-            roamTargetY = nil
             // Refresh the menubar so the per-pet placement check mark moves.
-            (NSApp.delegate as? AppDelegate)?.rebuildMenuBar()
         }
         handleDragRelease()
     }
@@ -510,27 +511,23 @@ class WalkerCharacter {
         origin.x += ballisticVx * dt
         origin.y += ballisticVy * dt
 
-        let bounds = ctx.screen.visibleFrame
-        let minX = bounds.minX
-        let maxX = bounds.maxX - displayWidth
-        let minY = bounds.minY
-        let maxY = bounds.maxY - displayHeight
+        let bounds = ctx.screen.visibleFrame, body = body
+        let minX = bounds.minX - body.minX
+        let maxX = bounds.maxX - body.maxX
+        let minY = bounds.minY - body.minY
+        let maxY = bounds.maxY - body.maxY
 
         // All four walls bounce identically. No floor-vs-wall distinction —
         // the pet can stop and float anywhere, dock or no dock.
-        if origin.x < minX {
-            origin.x = minX
+        if origin.x < minX || origin.x > maxX {
+            origin.x = min(max(origin.x, minX), maxX)
             ballisticVx = -ballisticVx * Self.ballisticRestitution
-        } else if origin.x > maxX {
-            origin.x = maxX
-            ballisticVx = -ballisticVx * Self.ballisticRestitution
+            figure?.knock(ballisticVx > 0 ? 0.6 : -0.6, -0.3)
         }
-        if origin.y < minY {
-            origin.y = minY
+        if origin.y < minY || origin.y > maxY {
+            origin.y = min(max(origin.y, minY), maxY)
             ballisticVy = -ballisticVy * Self.ballisticRestitution
-        } else if origin.y > maxY {
-            origin.y = maxY
-            ballisticVy = -ballisticVy * Self.ballisticRestitution
+            figure?.knock(0, ballisticVy > 0 ? -0.7 : 0.5)
         }
 
         // Update facing from current motion so the sprite reads correctly.
@@ -558,10 +555,7 @@ class WalkerCharacter {
         if placement != .freeRoam, let pet = PetLibrary.shared.pet(slug: petSlug) {
             pet.placement = .freeRoam
             placement = .freeRoam
-            (NSApp.delegate as? AppDelegate)?.rebuildMenuBar()
         }
-        roamTargetX = nil
-        roamTargetY = nil
         handleDragRelease()
     }
 
@@ -575,12 +569,8 @@ class WalkerCharacter {
 
         if placement == .dock, let ctrl = controller, ctrl.lastDockWidth > displayWidth {
             let travel = ctrl.lastDockWidth - displayWidth
-            let pixelOffset = win.frame.origin.x - ctrl.lastDockX - currentFlipCompensation
+            let pixelOffset = win.frame.origin.x - ctrl.lastDockX
             positionProgress = min(max(pixelOffset / travel, 0), 1)
-        } else if placement == .freeRoam {
-            // Drop the in-flight roam target; planner will pick a new one.
-            roamTargetX = nil
-            roamTargetY = nil
         }
 
         isWalking = false
@@ -608,6 +598,7 @@ class WalkerCharacter {
     /// Returns `nil` only when there is no frame to sample (placeholder pet,
     /// or a pack that failed to decode), so callers can fall back.
     func spriteAlpha(atLayerPoint point: CGPoint) -> CGFloat? {
+        if let figure { return figure.covers(point, in: spriteLayer.bounds.size) ? 1 : 0 }
         guard let image = animator?.currentFrameImage ?? (spriteLayer.contents as? NSImage)
         else { return nil }
 
@@ -620,90 +611,17 @@ class WalkerCharacter {
         return SpriteHitGeometry.alpha(of: cg, atLayerPoint: point, layerSize: box.size)
     }
 
-
-    /// Keeps walk sprite frames aligned with movement along the dock (0…1).
-    /// No-op: walk frames now cycle at the sprite's natural FPS (set by the
-    /// pet's `pet.json`) instead of being pegged to position. Position-locked
-    /// frames produced visible stutter on packs with few walk frames; native-
-    /// rate playback matches what LilAgents got from HEVC video.
-    func syncWalkSpriteFrames(normalized: CGFloat) { /* intentionally empty */ }
-
-    /// Integrate `dt * walkSpeedMultiplier` (with a 2× boost while `.running`)
-    /// into `walkScaledElapsed` and return the new total. Used by the dock
-    /// and free-roam tick paths so changing speed mid-walk doesn't jump.
-    func advanceScaledElapsed(now: CFTimeInterval) -> CFTimeInterval {
-        let mult = max(0.1, walkSpeedMultiplier * (spriteState == .running ? 2.0 : 1.0))
-        let dt = max(0, now - walkLastTickTime)
-        walkLastTickTime = now
-        walkScaledElapsed += dt * mult
-        return walkScaledElapsed
-    }
-
-    /// While held, do not let dt accumulate — the next `advanceScaledElapsed`
-    /// call should treat held-time as zero.
-    func freezeWalkClock(at now: CFTimeInterval) { walkLastTickTime = now }
-
     // MARK: - Click Handling & Popover
 
     func handleClick(event: NSEvent? = nil) {
+        figure?.knock(0, -0.5)
         if let action = clickAction { action(); return }
-        if isOnboarding { openOnboardingPopover(); return }
         if isIdleForPopover {
             closePopover()
         } else {
             let multiWindow = event?.modifierFlags.contains(.shift) ?? false
             openPopover(multiWindow: multiWindow)
         }
-    }
-
-    private func openOnboardingPopover() {
-        showingCompletion = false
-        hideBubble()
-
-        isIdleForPopover = true
-        isWalking = false
-        isPaused = true
-        setSpriteState(.idle, source: .ui)
-
-        if popoverWindow == nil { createPopoverWindow() }
-
-        terminalView?.inputField.isEditable = false
-        terminalView?.inputField.placeholderString = ""
-        let welcome = """
-        hey! i'm \(petSlug.isEmpty ? "your pet" : petSlug) — your mini pet agent.
-
-        click me to open an AI chat. i'll wander around while you work and let you know when your agent is thinking.
-
-        check the menu bar icon (top right) to install more pets, switch placement modes, or run prompts across all pets at once.
-
-        click anywhere outside to dismiss, then click me again to start chatting.
-        """
-        terminalView?.appendStreamingText(welcome)
-        terminalView?.endStreaming()
-
-        updatePopoverPosition()
-        popoverWindow?.orderFrontRegardless()
-
-        clickOutsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
-            self?.closeOnboarding()
-        }
-        escapeKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if event.keyCode == 53 { self?.closeOnboarding(); return nil }
-            return event
-        }
-    }
-
-    private func closeOnboarding() {
-        if let monitor = clickOutsideMonitor { NSEvent.removeMonitor(monitor); clickOutsideMonitor = nil }
-        if let monitor = escapeKeyMonitor { NSEvent.removeMonitor(monitor); escapeKeyMonitor = nil }
-        popoverWindow?.orderOut(nil)
-        popoverWindow = nil
-        terminalView = nil
-        isIdleForPopover = false
-        isOnboarding = false
-        isPaused = true
-        pauseEndTime = CACurrentMediaTime() + Double.random(in: 1.0...3.0)
-        controller?.completeOnboarding()
     }
 
     func openPopover(multiWindow: Bool = false) {
@@ -777,7 +695,6 @@ class WalkerCharacter {
     }
 
     private func removeEventMonitors() {
-        if let monitor = clickOutsideMonitor { NSEvent.removeMonitor(monitor); clickOutsideMonitor = nil }
         if let monitor = escapeKeyMonitor { NSEvent.removeMonitor(monitor); escapeKeyMonitor = nil }
     }
 
@@ -932,8 +849,7 @@ class WalkerCharacter {
         terminal.provider = provider
         terminal.autoresizingMask = [.width, .height]
         terminal.onSendMessage = { [weak self] message, attachments in
-            self?.session?.send(message: message, attachments: attachments)
-            self?.setStopButtonVisible(true)
+            self?.conversation.send(message, attachments: attachments)
         }
         terminal.onSlashCommand = { [weak self] name in
             guard let self = self else { return }
@@ -970,57 +886,17 @@ class WalkerCharacter {
         closePopover()
     }
 
-    /// Create + wire a session if one doesn't exist yet. Safe to call from
-    /// anywhere (popover open, broadcast, menu actions).
-    func ensureSession() {
-        guard session == nil else { return }
-        // Restore the latest persisted session on first open.
-        if currentSessionId == nil,
-           let latest = HistoryStore.loadLatest(key: historyKey()) {
-            currentSessionId = latest.id
-            // Show past messages but start the CLI fresh (its context
-            // doesn't survive app restarts anyway).
-        }
-        if currentSessionId == nil {
-            currentSessionId = HistoryStore.newSessionId()
-        }
-        let newSession = resolvedProvider.createSession()
-        if let sid = currentSessionId {
-            newSession.history = HistoryStore.load(key: historyKey(), sessionId: sid)
-        }
-        session = newSession
-        // Per-pet working directory (nil = home). cwd is fixed at launch, so a
-        // change restarts the session via the menu action below.
-        newSession.workingDirectory = PetLibrary.preferredWorkingDirectory(for: petSlug)
-        newSession.model = PetLibrary.preferredModel(for: petSlug)
-        wireSession(newSession, providerName: resolvedProvider.displayName)
-        newSession.start()
-    }
+    func ensureSession() { conversation.ensureSession() }
 
     /// Drop the current session entirely (provider switch, reset, etc.).
-    func resetSession() {
-        session?.terminate()
-        session = nil
-        currentSessionId = nil
-    }
+    func resetSession() { conversation.reset() }
 
-    /// Start a fresh session, preserving the current one on disk. Restarts
-    /// the underlying CLI so the agent's context is truly cleared — not just
-    /// the transcript view.
-    @objc func startNewSession() {
-        session?.terminate()
-        session = nil
-        currentSessionId = HistoryStore.newSessionId()
-        ensureSession()
-        terminalView?.replayHistory([])
-        // The new session is idle — clear any leftover "stop" affordance/state.
-        setStopButtonVisible(false)
-        setSpriteState(.idle, source: .session)
-    }
+    /// Start a fresh session, keeping the current one on disk.
+    @objc func startNewSession() { conversation.startNew() }
 
     /// Pop a menu listing past sessions; selecting one loads it.
     @objc func showSessionsMenu(_ sender: NSButton) {
-        let sessions = HistoryStore.listSessions(key: historyKey())
+        let sessions = HistoryStore.listSessions(key: conversation.historyKey)
         guard !sessions.isEmpty else {
             let alert = NSAlert()
             alert.messageText = "No saved sessions yet"
@@ -1041,7 +917,7 @@ class WalkerCharacter {
             item.target = self
             item.representedObject = s.id
             // Mark current session with a checkmark.
-            item.state = (s.id == currentSessionId) ? .on : .off
+            item.state = (s.id == conversation.sessionId) ? .on : .off
             let detail = NSAttributedString(
                 string: "\(title)\n\(when) · \(s.messageCount) message\(s.messageCount == 1 ? "" : "s")",
                 attributes: [.font: NSFont.menuFont(ofSize: 12)])
@@ -1067,12 +943,7 @@ class WalkerCharacter {
         menu.popUp(positioning: menu.items.first, at: origin, in: sender.superview)
     }
 
-    @objc private func deleteCurrentSession() {
-        if let sid = currentSessionId {
-            HistoryStore.delete(key: historyKey(), sessionId: sid)
-        }
-        startNewSession()
-    }
+    @objc private func deleteCurrentSession() { conversation.deleteCurrent() }
 
     @objc private func clearAllHistory() {
         let alert = NSAlert()
@@ -1081,86 +952,68 @@ class WalkerCharacter {
         alert.addButton(withTitle: "Clear All")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        for s in HistoryStore.listSessions(key: historyKey()) {
-            HistoryStore.delete(key: historyKey(), sessionId: s.id)
-        }
-        startNewSession()
+        conversation.clearHistory()
     }
 
     @objc private func loadSessionFromMenuItem(_ item: NSMenuItem) {
         guard let sid = item.representedObject as? String else { return }
-        loadSession(id: sid)
+        conversation.load(id: sid)
     }
 
-    private func loadSession(id: String) {
-        guard id != currentSessionId else { return }
-        let messages = HistoryStore.load(key: historyKey(), sessionId: id)
-        currentSessionId = id
-        // Restart the CLI so a busy/old conversation doesn't keep writing
-        // into the newly loaded one.
-        session?.terminate()
-        session = nil
-        ensureSession()
-        session?.history = messages
-        terminalView?.replayHistory(messages)
-        setStopButtonVisible(false)
-        setSpriteState(.idle, source: .session)
-    }
-
-    private func historyKey() -> String {
-        let slug = petSlug.isEmpty ? "unknown" : petSlug
-        return "\(slug)-\(resolvedProvider.rawValue)"
-    }
-
-    private func wireSession(_ session: any AgentSession, providerName: String) {
-        session.onText = { [weak self] text in
-            self?.currentStreamingText += text
-            self?.terminalView?.appendStreamingText(text)
-            // Chat is open — pet is in `.review`. Streaming doesn't change
-            // state. (Used to flip to `.waving`, which now belongs to hover.)
-            self?.setSpriteState(.review, source: .session)
-        }
-        session.onTurnComplete = { [weak self] in
-            self?.setStopButtonVisible(false)
-            self?.terminalView?.endStreaming()
-            self?.playCompletionSound()
-            self?.showCompletionBubble()
-            // Pet plays `.jumping` and *stays* there until the user clicks
-            // the completion bubble. The planner is gated on
-            // `showingCompletion` so it won't sweep this back to .idle.
-            self?.setSpriteState(.jumping, source: .session)
-            self?.controller?.notifyTurnComplete(self)
-            // Persist conversation history after every completed turn.
-            if let self, let session = self.session, let sid = self.currentSessionId {
-                HistoryStore.save(key: self.historyKey(), sessionId: sid, messages: session.history)
-            }
-        }
-        session.onError = { [weak self] text in
-            self?.setStopButtonVisible(false)
-            self?.terminalView?.appendError(text)
-            self?.setSpriteState(.failed, source: .session)
-        }
-        session.onToolUse = { [weak self] toolName, input in
-            guard let self = self else { return }
-            let summary = self.formatToolInput(input)
-            self.terminalView?.appendToolUse(toolName: toolName, summary: summary)
-            self.setSpriteState(.review, source: .session)
-        }
-        session.onToolResult = { [weak self] summary, isError in
-            self?.terminalView?.appendToolResult(summary: summary, isError: isError)
-        }
-        session.onUsage = { [weak self] note in
-            self?.terminalView?.appendSystemNote(note)
-        }
-        session.onProviderCommands = { [weak self] cmds in
-            self?.providerCommands = cmds
-            self?.terminalView?.setProviderCommands(cmds)
-        }
-        session.onProcessExit = { [weak self] in
-            self?.setStopButtonVisible(false)
-            self?.terminalView?.endStreaming()
-            self?.terminalView?.appendError("\(providerName) session ended.")
-            self?.setSpriteState(.idle, source: .session)
+    /// Reflect what the conversation is doing, in the chat window and in the
+    /// pet itself.
+    private func conversationDid(_ event: PetConversation.Event) {
+        switch event {
+        case .began:
+            setStopButtonVisible(true)
+        case .text(let text):
+            terminalView?.appendStreamingText(text)
+            setSpriteState(.review, source: .session)
+        case .toolUse(let name, let summary):
+            terminalView?.appendToolUse(toolName: name, summary: summary)
+            setSpriteState(.review, source: .session)
+        case .toolResult(let summary, let isError):
+            terminalView?.appendToolResult(summary: summary, isError: isError)
+        case .usage(let usage):
+            if let note = usage.note { terminalView?.appendSystemNote(note) }
+        case .commands(let names):
+            terminalView?.setProviderCommands(names)
+        case .finished:
+            setStopButtonVisible(false)
+            terminalView?.endStreaming()
+            playCompletionSound()
+            showCompletionBubble()
+            // The pet jumps and keeps jumping until the bubble is clicked. The
+            // planner leaves it alone while `showingCompletion` is set.
+            setSpriteState(.jumping, source: .session)
+            controller?.notifyTurnComplete(self)
+        case .failed(let message):
+            setStopButtonVisible(false)
+            terminalView?.appendError(message)
+            setSpriteState(.failed, source: .session)
+        case .refused(let why):
+            terminalView?.appendSystemNote(why)
+        case .stopped:
+            setStopButtonVisible(false)
+            terminalView?.appendSystemNote("⏹ Stopped.")
+            setSpriteState(.idle, source: .session)
+        case .asked(let request):
+            terminalView?.appendSystemNote("Wants to \(request.wish), and waits for your answer in the notch. \(request.detail)")
+            setSpriteState(.waiting, source: .session)
+        case .answered:
+            setSpriteState(.review, source: .session)
+        case .exited(let provider):
+            setStopButtonVisible(false)
+            terminalView?.endStreaming()
+            terminalView?.appendSystemNote("\(provider) has stopped. Your next message starts it again.")
+            setSpriteState(.idle, source: .session)
+        case .replaced:
+            terminalView?.endStreaming()
+            terminalView?.replayHistory(conversation.messages)
+            setStopButtonVisible(conversation.isBusy)
+            setSpriteState(.idle, source: .session)
+            updateWorkingDirButtonTooltip()
+            chatTitleLabel?.stringValue = chatTitleString(theme: resolvedTheme, provider: resolvedProvider)
         }
     }
 
@@ -1168,21 +1021,8 @@ class WalkerCharacter {
         stopButton?.isHidden = !visible
     }
 
-    /// Cancel the in-flight turn. Keeps the conversation; the transcript stays.
-    @objc func stopCurrentTurn() {
-        guard let session = session, session.isBusy else {
-            setStopButtonVisible(false)
-            return
-        }
-        session.interrupt()
-        setStopButtonVisible(false)
-        terminalView?.appendSystemNote("⏹ Stopped.")
-        setSpriteState(.idle, source: .session)
-        // Persist whatever was captured before the stop.
-        if let sid = currentSessionId {
-            HistoryStore.save(key: historyKey(), sessionId: sid, messages: session.history)
-        }
-    }
+    /// Cancel the turn that is running. The transcript stays.
+    @objc func stopCurrentTurn() { conversation.stop() }
 
     // MARK: - Working directory (chat title-bar control)
 
@@ -1246,12 +1086,8 @@ class WalkerCharacter {
     /// then restart so the choice takes effect.
     @objc func promptForModel() {
         let known = resolvedProvider.knownModels
-        if let session = session {
-            session.listModels { [weak self] fetched in
-                self?.showModelPicker(models: Self.mergeModels(known, fetched))
-            }
-        } else {
-            showModelPicker(models: known)
+        resolvedProvider.createSession().listModels { [weak self] fetched in
+            self?.showModelPicker(models: Self.mergeModels(known, fetched))
         }
     }
 
@@ -1311,15 +1147,7 @@ class WalkerCharacter {
 
     /// The CLI's cwd is fixed at launch, so restart the session to apply a new
     /// folder. Transcript is preserved; the agent's in-conversation context restarts.
-    private func applyWorkingDirChange() {
-        session?.terminate()
-        session = nil
-        ensureSession()
-        if let s = session { terminalView?.replayHistory(s.history) }
-        updateWorkingDirButtonTooltip()
-        chatTitleLabel?.stringValue = chatTitleString(theme: resolvedTheme, provider: resolvedProvider)
-        setStopButtonVisible(false)
-    }
+    private func applyWorkingDirChange() { conversation.restart() }
 
     /// Title-bar text: "slug · Provider" plus the working folder when set.
     private func chatTitleString(theme t: PopoverTheme, provider: AgentProvider) -> String {
@@ -1328,13 +1156,6 @@ class WalkerCharacter {
             s += " · 📁 \(wd.lastPathComponent)"
         }
         return s
-    }
-
-    private func formatToolInput(_ input: [String: Any]) -> String {
-        if let cmd = input["command"] as? String { return cmd }
-        if let path = input["file_path"] as? String { return path }
-        if let pattern = input["pattern"] as? String { return pattern }
-        return input.keys.sorted().prefix(3).joined(separator: ", ")
     }
 
     func updatePopoverPosition() {
@@ -1404,7 +1225,7 @@ class WalkerCharacter {
         }
     }
 
-    private func hideBubble() {
+    func hideBubble() {
         if thinkingBubbleWindow?.isVisible ?? false { thinkingBubbleWindow?.orderOut(nil) }
     }
 
@@ -1562,119 +1383,55 @@ class WalkerCharacter {
 
     // MARK: - Completion Sound
 
-    static var soundsEnabled = true
-    private static let completionSounds: [(name: String, ext: String)] = [
-        ("ping-aa", "mp3"), ("ping-bb", "mp3"), ("ping-cc", "mp3"),
-        ("ping-dd", "mp3"), ("ping-ee", "mp3"), ("ping-ff", "mp3"),
-        ("ping-gg", "mp3"), ("ping-hh", "mp3"), ("ping-jj", "m4a")
-    ]
-    private static var lastSoundIndex: Int = -1
-
-    func playCompletionSound() {
-        guard Self.soundsEnabled else { return }
-        var idx: Int
-        repeat {
-            idx = Int.random(in: 0..<Self.completionSounds.count)
-        } while idx == Self.lastSoundIndex && Self.completionSounds.count > 1
-        Self.lastSoundIndex = idx
-        let s = Self.completionSounds[idx]
-        if let url = Bundle.main.url(forResource: s.name, withExtension: s.ext, subdirectory: "Sounds"),
-           let sound = NSSound(contentsOf: url, byReference: true) {
-            sound.play()
-        }
+    static var soundsEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: "app.sounds") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "app.sounds") }
     }
+
+    func playCompletionSound() { Chime.play(.done) }
 
     // MARK: - Walking
 
-    func startWalk() {
+    func startWalk(from: CGPoint, to: CGPoint) {
         isPaused = false
         isWalking = true
-        let now = CACurrentMediaTime()
-        walkStartTime = now
-        walkScaledElapsed = 0
-        walkLastTickTime = now
+        goingRight = to.x >= from.x
+        walk = Walk(from: from, to: to)
+        lastStep = CACurrentMediaTime()
         holdRequestStart = nil
-        // Don't override session-driven states (.waving/.waiting/.review/etc)
-        // or a planner-picked `.running` burst. Anything else becomes a
-        // directional run sprite (`.runRight` or `.runLeft`) for this leg.
+        // Whatever a session asked for stays, and so does a burst of running.
         let preserve: Set<PetState> = [.waving, .waiting, .review, .running]
         if !preserve.contains(spriteState) {
             setSpriteState(directionalRunState, source: .planner)
         }
-
-        walkStartPos = positionProgress
-        let referenceWidth: CGFloat = 500.0
-        let walkPixels = CGFloat.random(in: walkAmountRange) * referenceWidth
-        let walkAmount = currentTravelDistance > 0 ? walkPixels / currentTravelDistance : 0.3
-
-        if placement == .dock {
-            // Ping-pong along the dock: right → left → right. Direction is
-            // determined by current position when at an edge, otherwise we
-            // continue whatever direction we were last going.
-            if positionProgress > 0.92 {
-                goingRight = false
-            } else if positionProgress < 0.08 {
-                goingRight = true
-            }
-            // (else: keep the previous `goingRight`)
-
-            if goingRight {
-                walkEndPos = min(walkStartPos + walkAmount, 0.98)
-                if walkEndPos <= walkStartPos + 0.001 {
-                    // Already at right edge; bounce immediately.
-                    goingRight = false
-                    walkEndPos = max(walkStartPos - walkAmount, 0.02)
-                }
-            } else {
-                walkEndPos = max(walkStartPos - walkAmount, 0.02)
-                if walkEndPos >= walkStartPos - 0.001 {
-                    goingRight = true
-                    walkEndPos = min(walkStartPos + walkAmount, 0.98)
-                }
-            }
-
-            // No sibling separation — pets walk through each other on the
-            // dock without changing direction.
-        } else if placement == .freeRoam {
-            let curX = window.frame.midX
-            let tx = roamTargetX ?? (curX + 1)
-            goingRight = tx >= curX
-            if goingRight { walkEndPos = min(walkStartPos + walkAmount, 1.0) }
-            else { walkEndPos = max(walkStartPos - walkAmount, 0.0) }
-
-            let minSeparation: CGFloat = 0.12
-            if let siblings = controller?.characters {
-                for sibling in siblings where sibling !== self {
-                    let sibPos = sibling.positionProgress
-                    if abs(walkEndPos - sibPos) < minSeparation {
-                        if goingRight { walkEndPos = max(walkStartPos, sibPos - minSeparation) }
-                        else { walkEndPos = min(walkStartPos, sibPos + minSeparation) }
-                    }
-                }
-            }
-        } else {
-            if positionProgress > 0.85 { goingRight = false }
-            else if positionProgress < 0.15 { goingRight = true }
-            else { goingRight = Bool.random() }
-
-            if goingRight { walkEndPos = min(walkStartPos + walkAmount, 1.0) }
-            else { walkEndPos = max(walkStartPos - walkAmount, 0.0) }
-
-            let minSeparation: CGFloat = 0.12
-            if let siblings = controller?.characters {
-                for sibling in siblings where sibling !== self {
-                    let sibPos = sibling.positionProgress
-                    if abs(walkEndPos - sibPos) < minSeparation {
-                        if goingRight { walkEndPos = max(walkStartPos, sibPos - minSeparation) }
-                        else { walkEndPos = min(walkStartPos, sibPos + minSeparation) }
-                    }
-                }
-            }
-        }
-
-        walkStartPixel = walkStartPos * currentTravelDistance
-        walkEndPixel = walkEndPos * currentTravelDistance
         updateFlip()
+    }
+
+    /// Take the next step, and say where it leads.
+    func walkOn(_ now: CFTimeInterval) -> CGPoint {
+        // As fast as its legs go, so its feet don't slide.
+        let usual = 0.75 * PetLibrary.displayHeight(for: petSlug) * CGFloat(walkSpeedMultiplier) * (spriteState == .running ? 2 : 1)
+        walk.step(CGFloat(min(max(now - lastStep, 0), 0.1)), pace: usual)
+        lastStep = now
+        return walk.place
+    }
+
+    /// Stand still for now, and carry on from here later.
+    func holdWalk(at now: CFTimeInterval) {
+        lastStep = now
+        walk.stop()
+    }
+
+    /// To and fro along the Dock, turning round near its ends.
+    private func strollAlongDock() {
+        let near = 0.02 * dockLength, far = 0.98 * dockLength, here = positionProgress * dockLength, steps = CGFloat.random(in: 125...250)
+        if here > far - 40 { goingRight = false } else if here < near + 40 { goingRight = true }
+        var there = here + (goingRight ? steps : -steps)
+        // It walks past the others, but doesn't stop where one of them would hide it.
+        let taken = (controller?.characters ?? []).filter { $0 !== self && $0.placement == .dock }
+            .map { $0.isWalking ? $0.walk.to.x : $0.positionProgress * dockLength }.sorted { ($0 < $1) == goingRight }
+        for place in taken where abs(place - there) < 0.6 * displayWidth { there = place + (goingRight ? 0.6 : -0.6) * displayWidth }
+        startWalk(from: CGPoint(x: here, y: 0), to: CGPoint(x: min(max(there, near), far), y: 0))
     }
 
     func enterPause() {
@@ -1707,16 +1464,6 @@ class WalkerCharacter {
         pauseEndTime = now + delay
     }
 
-    /// Pets ship separate `.runRight` / `.runLeft` rows in their petdex
-    /// spritesheet, so direction-of-travel is handled by sprite-state
-    /// selection — there is no transform mirror, rotation, squash, wiggle,
-    /// or any other synthetic layer. The sprite layer stays at identity.
-    /// This method is a no-op kept for source compatibility with existing
-    /// call sites.
-    func applySpriteTransform(now: CFTimeInterval = CACurrentMediaTime()) {
-        // Intentionally empty.
-    }
-
     /// When walking, ensure the sprite state matches the current direction.
     /// Replaces the old `updateFlip` (which did a CATransform3D mirror).
     func updateFlip() {
@@ -1736,7 +1483,6 @@ class WalkerCharacter {
         // Hover has no effect while the chat is open or during a throw.
         guard !isHovering, !isIdleForPopover, !isBallistic else { return }
         isHovering = true
-        hoverStartTime = CACurrentMediaTime()
     }
 
     func endHover() {
@@ -1746,130 +1492,37 @@ class WalkerCharacter {
     }
 
     /// Called from the controller's per-tick loop. Holds the pet at
-    /// `.waving` while the cursor is over it and freezes its walk clock
-    /// so it doesn't drift. Loops the `.waving` sprite frames at the FPS
+    /// `.waving` while the cursor is over it, and holds its walk. Loops the `.waving` sprite frames at the FPS
     /// declared by the pack — no synthetic transforms.
     func tickHover(now: CFTimeInterval) {
         if isHovering, isIdleForPopover { endHover(); return }
         guard isHovering else { return }
         if spriteState != .waving { setSpriteState(.waving, source: .ui) }
-        freezeWalkClock(at: now)
+        holdWalk(at: now)
     }
-
-    /// Returns 0 unconditionally. Hover no longer translates the window —
-    /// hover reads through a sprite-state loop (`.jumping` ↔ `.idle`) plus
-    /// the rotation wave layered onto the sprite transform.
-    func hoverBounceOffset(now: CFTimeInterval) -> CGFloat { 0 }
-
-    /// Trigger a brief squash/stretch — used for dock-edge bumps.
-    func triggerEdgeBump() {
-        bumpEndTime = CACurrentMediaTime() + Self.bumpDuration
-    }
-
-    var currentFlipCompensation: CGFloat { goingRight ? 0 : flipXOffset }
-
-    func movementPosition(at videoTime: CFTimeInterval) -> CGFloat {
-        let dIn = fullSpeedStart - accelStart
-        let dLin = decelStart - fullSpeedStart
-        let dOut = walkStop - decelStart
-        let v = 1.0 / (dIn / 2.0 + dLin + dOut / 2.0)
-
-        if videoTime <= accelStart { return 0.0 }
-        else if videoTime <= fullSpeedStart {
-            let t = videoTime - accelStart
-            return CGFloat(v * t * t / (2.0 * dIn))
-        } else if videoTime <= decelStart {
-            let easeInDist = v * dIn / 2.0
-            let t = videoTime - fullSpeedStart
-            return CGFloat(easeInDist + v * t)
-        } else if videoTime <= walkStop {
-            let easeInDist = v * dIn / 2.0
-            let linearDist = v * dLin
-            let t = videoTime - decelStart
-            return CGFloat(easeInDist + linearDist + v * (t - t * t / (2.0 * dOut)))
-        } else { return 1.0 }
-    }
-
-    /// Vertical bounce applied while `spriteState == .jumping` (8-frame sin curve over ~0.8s).
-    /// Returns 0 unconditionally — pets no longer move on the Y axis when
-    /// entering `.jumping`. The "jump" reads through the sprite frames, not
-    /// through window translation. Kept as a function so existing call
-    /// sites compile without churn.
-    func happyHopOffset(now: CFTimeInterval) -> CGFloat { 0 }
 
     // MARK: - Frame Update (dock placement; PlacementMode.dock uses this)
 
-    func update(dockX: CGFloat, dockWidth: CGFloat, dockTopY: CGFloat) {
-        let height = displayHeight
-        let width = displayWidth
-        currentTravelDistance = max(dockWidth - width, 0)
-        if isIdleForPopover {
-            let travelDistance = currentTravelDistance
-            let x = dockX + travelDistance * positionProgress + currentFlipCompensation
-            let y = dockTopY - height * 0.15 + yOffset
-            window.setFrameOrigin(NSPoint(x: x, y: y))
-            updatePopoverPosition()
-            updateThinkingBubble()
-            return
-        }
-
-        let now = CACurrentMediaTime()
-
-        if isPaused {
-            if now >= pauseEndTime {
-                startWalk()
-            } else {
-                let x = dockX + currentTravelDistance * positionProgress + currentFlipCompensation
-                let y = dockTopY - height * 0.15 + yOffset
-                window.setFrameOrigin(NSPoint(x: x, y: y))
-                return
-            }
-        }
-
-        if isWalking {
+    func update(dockX: CGFloat, dockWidth: CGFloat, dockTopY: CGFloat, now: CFTimeInterval) {
+        dockLength = max(dockWidth - displayWidth, 0)
+        if isPaused, !isIdleForPopover, now >= pauseEndTime { strollAlongDock() }
+        if isWalking, !isIdleForPopover {
             // Debounced hold gate: we only freeze motion when the agent has
             // been busy / popover open for ≥ 200 ms AND the sprite is in a
             // hold state. Single-tick churn from session callbacks no longer
             // stutters the walk.
-            let wantsHold = shouldHoldForActivity && motionHoldStates.contains(spriteState)
-            if wantsHold {
-                if holdRequestStart == nil { holdRequestStart = now }
+            if !(shouldHoldForActivity && motionHoldStates.contains(spriteState)) { holdRequestStart = nil }
+            else if holdRequestStart == nil { holdRequestStart = now }
+            if let holdRequestStart, now - holdRequestStart >= Self.holdDebounceWindow {
+                holdWalk(at: now)
             } else {
-                holdRequestStart = nil
+                let x = walkOn(now).x
+                if dockLength > 0 { positionProgress = min(max(x / dockLength, 0), 1) }
+                if walk.isOver { enterPause() }
             }
-            let isHolding = holdRequestStart.map { now - $0 >= Self.holdDebounceWindow } ?? false
-
-            if isHolding {
-                freezeWalkClock(at: now)
-                let x = dockX + currentTravelDistance * positionProgress + currentFlipCompensation
-                let y = dockTopY - height * 0.15 + yOffset
-                window.setFrameOrigin(NSPoint(x: x, y: y))
-                updateThinkingBubble()
-                return
-            }
-
-            let elapsed = advanceScaledElapsed(now: now)
-            let videoTime = min(elapsed, videoDuration)
-            let travelDistance = currentTravelDistance
-
-            let walkNorm = elapsed >= videoDuration ? 1.0 : movementPosition(at: videoTime)
-            let currentPixel = walkStartPixel + (walkEndPixel - walkStartPixel) * walkNorm
-
-            if travelDistance > 0 {
-                positionProgress = min(max(currentPixel / travelDistance, 0), 1)
-            }
-
-            if elapsed >= videoDuration {
-                walkEndPos = positionProgress
-                enterPause()
-                return
-            }
-
-            let x = dockX + travelDistance * positionProgress + currentFlipCompensation
-            let y = dockTopY - height * 0.15 + yOffset
-            window.setFrameOrigin(NSPoint(x: x, y: y))
         }
-
+        window.setFrameOrigin(NSPoint(x: dockX + dockLength * positionProgress, y: dockTopY - displayHeight * footing + yOffset))
+        if isIdleForPopover { updatePopoverPosition() }
         updateThinkingBubble()
     }
 }

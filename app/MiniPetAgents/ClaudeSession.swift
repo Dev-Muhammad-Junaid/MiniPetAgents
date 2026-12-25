@@ -1,221 +1,78 @@
 import Foundation
 
-class ClaudeSession: AgentSession {
-    private var process: Process?
-    private var inputPipe: Pipe?
-    private var outputPipe: Pipe?
-    private var errorPipe: Pipe?
-    private var lineBuffer = ""
-    private(set) var isRunning = false
-    private(set) var isBusy = false
-    private static var binaryPath: String?
+/// Claude keeps running between messages, and asks before it acts.
+final class ClaudeSession: AgentSession {
+    /// Text already arrived in pieces, so the finished copy must be skipped.
+    private var sawDelta = false
+    /// A turn was cancelled and its closing `result` is still on the way.
+    private var ignoreNextResult = false
+    /// The last message, with what was attached to it.
+    private var question: [[String: Any]] = []
 
-    var onText: ((String) -> Void)?
-    var onError: ((String) -> Void)?
-    var onToolUse: ((String, [String: Any]) -> Void)?
-    var onToolResult: ((String, Bool) -> Void)?
-    var onSessionReady: (() -> Void)?
-    var onTurnComplete: (() -> Void)?
-    var onProcessExit: (() -> Void)?
-    var onUsage: ((String) -> Void)?
-    var onProviderCommands: (([String]) -> Void)?
+    convenience init() { self.init(.claude) }
 
-    var history: [AgentMessage] = []   // satisfies { get set } protocol requirement
-    var workingDirectory: URL?
-    var model: String?
-
-    // MARK: - Process Lifecycle
-
-    func start() {
-        if let cached = Self.binaryPath {
-            launchProcess(binaryPath: cached)
-            return
+    override func found() {
+        var args = ["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose", "--include-partial-messages"]
+        // "stdio" sends permission questions down the same pipe as everything
+        // else. It is how Anthropic's own Agent SDK does it.
+        switch access {
+        case .ask:   args += ["--permission-mode", "default", "--permission-prompt-tool", "stdio"]
+        case .edits: args += ["--permission-mode", "acceptEdits", "--permission-prompt-tool", "stdio"]
+        case .full:  args += ["--dangerously-skip-permissions"]
         }
-
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        ShellEnvironment.findBinary(name: "claude", fallbackPaths: [
-            "\(home)/.local/bin/claude",
-            "\(home)/.claude/local/bin/claude",
-            "/usr/local/bin/claude",
-            "/opt/homebrew/bin/claude"
-        ]) { [weak self] path in
-            guard let self = self else { return }
-            guard let binaryPath = path else {
-                let msg = "Claude CLI not found.\n\n\(AgentProvider.claude.installInstructions)"
-                self.onError?(msg)
-                self.history.append(AgentMessage(role: .error, text: msg))
-                return
-            }
-            Self.binaryPath = binaryPath
-            self.launchProcess(binaryPath: binaryPath)
-        }
+        if let model { args += ["--model", model] }
+        if let resumeId { args += ["--resume", resumeId] }
+        isRunning = launch(args, takesInput: true)
     }
 
-    private func launchProcess(binaryPath: String) {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: binaryPath)
-        var args = [
-            "-p",
-            "--output-format", "stream-json",
-            "--input-format", "stream-json",
-            "--verbose",
-            "--dangerously-skip-permissions"
-        ]
-        if let model = model { args += ["--model", model] }
-        proc.arguments = args
-        proc.currentDirectoryURL = workingDirectory ?? FileManager.default.homeDirectoryForCurrentUser
-        proc.environment = ShellEnvironment.processEnvironment()
-
-        let inPipe = Pipe()
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        proc.standardInput = inPipe
-        proc.standardOutput = outPipe
-        proc.standardError = errPipe
-
-        proc.terminationHandler = { [weak self] _ in
-            DispatchQueue.main.async {
-                self?.isRunning = false
-                self?.isBusy = false
-                self?.onProcessExit?()
-            }
-        }
-
-        outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard !data.isEmpty else { return }
-            if let text = String(data: data, encoding: .utf8) {
-                DispatchQueue.main.async {
-                    self?.processOutput(text)
-                }
-            }
-        }
-
-        errPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard !data.isEmpty else { return }
-            if let text = String(data: data, encoding: .utf8) {
-                DispatchQueue.main.async {
-                    guard let text = meaningfulStderr(text) else { return }
-                    if looksLikeAuthFailure(text) {
-                        self?.onError?(AgentProvider.claude.notSignedInMessage)
-                    } else {
-                        self?.onError?(text)
-                    }
-                }
-            }
-        }
-
-        do {
-            try proc.run()
-            process = proc
-            inputPipe = inPipe
-            outputPipe = outPipe
-            errorPipe = errPipe
-            isRunning = true
-        } catch {
-            let msg = "Failed to launch Claude CLI.\n\n\(AgentProvider.claude.installInstructions)\n\nError: \(error.localizedDescription)"
-            onError?(msg)
-            history.append(AgentMessage(role: .error, text: msg))
-        }
+    override func again() {
+        found()
+        if isBusy { ask() }
     }
 
-    func send(message: String) {
-        send(message: message, attachments: [])
+    private func ask() {
+        let content = (recap.isEmpty ? [] : [["type": "text", "text": recap]]) + question
+        process?.write(["type": "user", "message": ["role": "user", "content": content] as [String: Any]])
     }
 
-    func send(message: String, attachments: [ChatAttachment]) {
-        guard isRunning, let pipe = inputPipe else { return }
+    override func send(message: String, attachments: [ChatAttachment] = []) {
+        guard isRunning else { return }
         isBusy = true
+        sawDelta = false
         history.append(AgentMessage(role: .user, text: message))
-
-        // Build content: plain string for text-only, content-block array when attachments present.
-        let content: Any
-        if attachments.isEmpty {
-            content = message
-        } else {
-            var blocks: [[String: Any]] = []
-            for att in attachments {
-                switch att.kind {
-                case .image(_, let png, let mediaType):
-                    blocks.append([
-                        "type": "image",
-                        "source": ["type": "base64", "media_type": mediaType,
-                                   "data": png.base64EncodedString()]
-                    ])
-                case .text(let fileContent):
-                    blocks.append(["type": "text", "text": "[\(att.filename)]\n\(fileContent)"])
-                }
+        question = attachments.map { file -> [String: Any] in
+            switch file.kind {
+            case .image(_, let png):
+                return ["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": png.base64EncodedString()]]
+            case .text(let content):
+                return ["type": "text", "text": "[\(file.filename)]\n\(content)"]
             }
-            blocks.append(["type": "text", "text": message])
-            content = blocks
-        }
-
-        let payload: [String: Any] = [
-            "type": "user",
-            "message": ["role": "user", "content": content]
-        ]
-        guard let data = try? JSONSerialization.data(withJSONObject: payload),
-              let jsonStr = String(data: data, encoding: .utf8),
-              let lineData = (jsonStr + "\n").data(using: .utf8) else { return }
-        // Writing to a dead process raises an ObjC exception; guard + try.
-        guard process?.isRunning == true else {
-            isBusy = false
-            onError?("Claude process is not running. Start a new chat to reconnect.")
-            return
-        }
-        do {
-            try pipe.fileHandleForWriting.write(contentsOf: lineData)
-        } catch {
-            isBusy = false
-            onError?("Failed to send message: \(error.localizedDescription)")
-        }
+        } + [["type": "text", "text": message]]
+        ask()
     }
 
-    func interrupt() {
-        guard isBusy else { return }
-        // stream-json input mode has no per-turn cancel, so restart the process.
-        // The in-CLI context resets; the transcript is preserved by the caller.
-        if let proc = process {
-            proc.terminationHandler = nil
-            outputPipe?.fileHandleForReading.readabilityHandler = nil
-            errorPipe?.fileHandleForReading.readabilityHandler = nil
-            proc.terminate()
-        }
-        process = nil
-        inputPipe = nil
-        lineBuffer = ""
+    override func answer(_ request: PermissionRequest, _ decision: PermissionDecision) {
+        if case .allowForChat = decision { staysOn = true }
+        process?.write(["type": "control_response",
+                        "response": ["subtype": "success", "request_id": request.id, "response": request.reply(decision)] as [String: Any]])
+    }
+
+    /// Cancel the turn and keep the conversation, which ends with the process.
+    override func interrupt() {
+        guard isBusy, let stopping = process else { return }
         isBusy = false
-        isRunning = false
-        if let path = Self.binaryPath {
-            launchProcess(binaryPath: path)   // fresh pipes; keeps workingDirectory
+        ignoreNextResult = true
+        stopping.write(["type": "control_request", "request_id": "stop-\(UUID().uuidString)", "request": ["subtype": "interrupt"]])
+        // A CLI too old to know the request would carry on working unseen.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            guard let self, self.ignoreNextResult, self.process === stopping else { return }
+            self.ignoreNextResult = false
+            stopping.stop()
+            self.found()
         }
     }
 
-    func terminate() {
-        outputPipe?.fileHandleForReading.readabilityHandler = nil
-        errorPipe?.fileHandleForReading.readabilityHandler = nil
-        process?.terminate()
-        process = nil
-        inputPipe = nil
-        isRunning = false
-        isBusy = false
-    }
-
-    // MARK: - NDJSON Parsing
-
-    private func processOutput(_ text: String) {
-        lineBuffer += text
-        while let newlineRange = lineBuffer.range(of: "\n") {
-            let line = String(lineBuffer[lineBuffer.startIndex..<newlineRange.lowerBound])
-            lineBuffer = String(lineBuffer[newlineRange.upperBound...])
-            if !line.isEmpty {
-                parseLine(line)
-            }
-        }
-    }
-
-    private func parseLine(_ line: String) {
+    override func parseLine(_ line: String) {
         guard let data = line.data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
 
@@ -225,6 +82,8 @@ class ClaudeSession: AgentSession {
         case "system":
             let subtype = json["subtype"] as? String ?? ""
             if subtype == "init" {
+                resumeId = json["session_id"] as? String ?? resumeId
+                process?.noteHelpers()
                 onSessionReady?()
                 // The init handshake lists every available slash command
                 // (built-in + custom + skills) for this version/session.
@@ -233,16 +92,47 @@ class ClaudeSession: AgentSession {
                 }
             }
 
+        case "stream_event":
+            // Pieces of the reply as they are written. A subagent's words are
+            // not the pet's, so those are left out.
+            guard json["parent_tool_use_id"] as? String == nil,
+                  let event = json["event"] as? [String: Any],
+                  event["type"] as? String == "content_block_delta",
+                  let delta = event["delta"] as? [String: Any],
+                  delta["type"] as? String == "text_delta",
+                  let text = delta["text"] as? String, !ignoreNextResult else { break }
+            sawDelta = true
+            onText?(text)
+
+        case "control_request":
+            guard let id = json["request_id"] as? String,
+                  let request = json["request"] as? [String: Any],
+                  request["subtype"] as? String == "can_use_tool" else { break }
+            onPermission?(PermissionRequest(
+                id: id, provider: .claude,
+                tool: request["tool_name"] as? String ?? "Tool",
+                input: request["input"] as? [String: Any] ?? [:],
+                suggestions: request["permission_suggestions"] as? [[String: Any]] ?? []))
+
+        case "rate_limit_event":
+            if let info = json["rate_limit_info"] as? [String: Any] { PlanMeter.shared.note(info) }
+
+        case "control_cancel_request":
+            if let id = json["request_id"] as? String { onPermissionWithdrawn?(id) }
+
         case "assistant":
+            let isSubagent = json["parent_tool_use_id"] as? String != nil
             if let message = json["message"] as? [String: Any],
                let content = message["content"] as? [[String: Any]] {
                 for block in content {
                     let blockType = block["type"] as? String ?? ""
                     if blockType == "text", let text = block["text"] as? String {
-                        onText?(text)
+                        if !sawDelta, !isSubagent { onText?(text) }
                     } else if blockType == "tool_use" {
                         let toolName = block["name"] as? String ?? "Tool"
                         let input = block["input"] as? [String: Any] ?? [:]
+                        // It means to come back to these by itself.
+                        if ["ScheduleWakeup", "CronCreate", "Monitor"].contains(toolName) || input["run_in_background"] as? Bool == true { staysOn = true }
                         let summary = formatToolSummary(toolName: toolName, input: input)
                         history.append(AgentMessage(role: .toolUse, text: "\(toolName): \(summary)"))
                         onToolUse?(toolName, input)
@@ -280,23 +170,28 @@ class ClaudeSession: AgentSession {
             }
 
         case "result":
-            isBusy = false
-            if let result = json["result"] as? String, !result.isEmpty {
-                if looksLikeAuthFailure(result) {
-                    let msg = AgentProvider.claude.notSignedInMessage
-                    history.append(AgentMessage(role: .error, text: msg))
-                    onError?(msg)
-                } else {
-                    history.append(AgentMessage(role: .assistant, text: result))
-                }
+            sawDelta = false
+            if ignoreNextResult {
+                ignoreNextResult = false
+                break
+            }
+            let result = json["result"] as? String ?? ""
+            if json["is_error"] as? Bool == true {
+                fail(!result.isEmpty ? result : (json["errors"] as? [String])?.first
+                     ?? (json["subtype"] as? String ?? "error").replacingOccurrences(of: "_", with: " "))
+            } else if !result.isEmpty {
+                history.append(AgentMessage(role: .assistant, text: result))
             }
             let usage = json["usage"] as? [String: Any]
-            if let note = formatUsageNote(inputTokens: usage?["input_tokens"] as? Int,
+            if let spent = TurnUsage.reported(inputTokens: usage?["input_tokens"] as? Int,
                                           outputTokens: usage?["output_tokens"] as? Int,
-                                          costUSD: json["total_cost_usd"] as? Double) {
-                onUsage?(note)
+                                          costUSD: added(to: json["total_cost_usd"] as? Double)) {
+                onUsage?(spent)
             }
-            onTurnComplete?()
+            // It may have begun this turn by itself, when something it had left
+            // running was done. That counts as well.
+            isBusy = true
+            finish()
 
         default:
             break

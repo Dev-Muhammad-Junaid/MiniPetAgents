@@ -1,0 +1,7 @@
+{
+  "description": "Runs hot. The harder the job, the more sparks.",
+  "displayName": "Ember",
+  "id": "ember",
+  "spritesheetPath": "spritesheet.png",
+  "live": "ember"
+}

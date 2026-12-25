@@ -3,30 +3,29 @@ import AppKit
 
 // MARK: - Provider
 
-enum AgentProvider: String, CaseIterable {
-    case claude, codex, copilot, cursor, gemini
+enum AgentProvider: String, CaseIterable, Codable {
+    case claude, codex, cursor, gemini, copilot, opencode
 
     private static let defaultsKey = "selectedProvider"
 
-    /// Providers offered in the UI. Gemini/Antigravity is hidden for now: agy
-    /// is an autonomous coding agent with no chat-only mode, so it explores the
-    /// filesystem instead of replying like a pet. To bring it back, just drop
-    /// the filter below (GeminiSession is still wired up).
-    static var selectableCases: [AgentProvider] {
-        allCases.filter { $0 != .gemini }
-    }
-
     static var current: AgentProvider {
         get {
-            let raw = UserDefaults.standard.string(forKey: defaultsKey) ?? "claude"
-            let provider = AgentProvider(rawValue: raw) ?? .claude
-            // Never surface a hidden provider as the active default.
-            return selectableCases.contains(provider) ? provider : .claude
+            UserDefaults.standard.string(forKey: defaultsKey).flatMap(AgentProvider.init) ?? .claude
         }
         set {
             UserDefaults.standard.set(newValue.rawValue, forKey: defaultsKey)
         }
     }
+
+    /// Whether the default has been picked, or is only the one we start with.
+    static var isChosen: Bool { UserDefaults.standard.string(forKey: defaultsKey) != nil }
+
+    /// The provider a pet really uses: its own choice, else the app default.
+    static func resolved(for slug: String) -> AgentProvider { PetLibrary.preferredProvider(for: slug) ?? current }
+
+    /// Whether it can put a question to the app part-way through a turn. The
+    /// others are told what they may do when they start, and that is final.
+    var asksHere: Bool { [.claude, .gemini, .opencode].contains(self) }
 
     var displayName: String {
         switch self {
@@ -35,6 +34,7 @@ enum AgentProvider: String, CaseIterable {
         case .copilot: return "Copilot"
         case .cursor:  return "Cursor"
         case .gemini:  return "Gemini"
+        case .opencode: return "OpenCode"
         }
     }
 
@@ -50,6 +50,7 @@ enum AgentProvider: String, CaseIterable {
         case .copilot: return NSColor(red: 0.0,  green: 0.47, blue: 0.84, alpha: 1.0)  // Microsoft Copilot blue
         case .cursor:  return NSColor(red: 0.20, green: 0.46, blue: 0.99, alpha: 1.0)  // Cursor blue
         case .gemini:  return NSColor(red: 0.55, green: 0.56, blue: 0.60, alpha: 1.0)  // Gemini gem silver
+        case .opencode: return NSColor(red: 0.62, green: 0.60, blue: 0.58, alpha: 1.0)
         }
     }
 
@@ -61,6 +62,7 @@ enum AgentProvider: String, CaseIterable {
         case .copilot: return "logo-copilot"
         case .cursor:  return "logo-cursor"
         case .gemini:  return "logo-gemini"
+        case .opencode: return "logo-opencode"  // Not in the catalog, so the symbol below is used.
         }
     }
 
@@ -72,6 +74,7 @@ enum AgentProvider: String, CaseIterable {
         case .copilot: return "infinity"
         case .cursor:  return "play.fill"
         case .gemini:  return "cube.fill"
+        case .opencode: return "rectangle.portrait.inset.filled"
         }
     }
 
@@ -95,17 +98,31 @@ enum AgentProvider: String, CaseIterable {
         case .cursor:
             return "To install Cursor Agent, run this in Terminal:\n  curl https://cursor.com/install -fsS | bash\n\nThen add ~/.local/bin to your PATH if prompted."
         case .gemini:
-            return "Install Antigravity CLI (replaces Gemini CLI as of Google I/O 2026):\n  curl -fsSL https://antigravity.google/cli/install.sh | bash\n\nLegacy Gemini CLI (EOL June 18 2026):\n  npm install -g @google/gemini-cli"
+            return "Gemini runs in Google's Antigravity CLI. To install it, run this in Terminal:\n  \(installCommand)"
+        case .opencode:
+            return "To install, run this in Terminal:\n  \(installCommand)"
         }
     }
 
-    func createSession() -> any AgentSession {
+    /// One line to paste into Terminal.
+    var installCommand: String {
+        switch self {
+        case .claude:  return "curl -fsSL https://claude.ai/install.sh | bash"
+        case .codex:   return "npm install -g @openai/codex"
+        case .copilot: return "npm install -g @github/copilot"
+        case .cursor:  return "curl https://cursor.com/install -fsS | bash"
+        case .gemini:  return "curl -fsSL https://antigravity.google/cli/install.sh | bash"
+        case .opencode: return "curl -fsSL https://opencode.ai/install | bash"
+        }
+    }
+
+    func createSession() -> AgentSession {
         switch self {
         case .claude:  return ClaudeSession()
         case .codex:   return CodexSession()
         case .copilot: return CopilotSession()
         case .cursor:  return CursorSession()
-        case .gemini:  return GeminiSession()
+        case .gemini, .opencode: return ACPSession(self)
         }
     }
 
@@ -128,6 +145,7 @@ enum AgentProvider: String, CaseIterable {
         case .copilot: return ["copilot"]
         case .cursor:  return ["cursor-agent"]
         case .gemini:  return ["agy", "gemini"]
+        case .opencode: return ["opencode"]
         }
     }
 
@@ -139,6 +157,7 @@ enum AgentProvider: String, CaseIterable {
         case .copilot: return "Open Terminal and run:\n  copilot\nthen use /login."
         case .cursor:  return "Open Terminal and run:\n  cursor-agent login"
         case .gemini:  return "Open Terminal and run:\n  agy login"
+        case .opencode: return "Open Terminal and run:\n  opencode auth login"
         }
     }
 
@@ -174,19 +193,14 @@ let authFailureMarkers: [String] = [
     "missing api key",
 ]
 
-/// stderr lines that are chatter, not failures.
-///
-/// These CLIs use stderr as a progress channel. Codex announces "Reading
-/// additional input from stdin..." on every single run; treating that as an
-/// error put the pet in the failed pose for a turn that was working perfectly.
-/// Anything not matched here is still surfaced.
+/// Log lines that explain nothing. Codex writes "Reading additional input from
+/// stdin..." on every single run.
 let benignStderrMarkers: [String] = [
     "reading additional input from stdin",
     "reading prompt from stdin",
 ]
 
-/// Drop the chatter and return what's left, or nil when the whole chunk was
-/// noise and nothing should be reported to the user.
+/// The log without its chatter, or nil when nothing else is in it.
 func meaningfulStderr(_ text: String) -> String? {
     let kept = text
         .split(whereSeparator: \.isNewline)
@@ -255,7 +269,8 @@ func parseModelTokens(_ text: String) -> [String] {
     var seen = Set<String>()
     var result: [String] = []
     for raw in text.split(separator: "\n") {
-        let line = raw.trimmingCharacters(in: .whitespaces)
+        // Some print a name for people after a tab.
+        let line = (raw.split(separator: "\t").first ?? "").trimmingCharacters(in: .whitespaces)
         guard !line.contains(" "),
               line.range(of: "^[A-Za-z][A-Za-z0-9._:/-]{1,}$", options: .regularExpression) != nil
         else { continue }
@@ -282,6 +297,49 @@ struct AgentMessage: Codable {
 
 // MARK: - Usage formatting
 
+/// What a turn used, exactly as the CLI reported it. Anything the CLI did not
+/// say stays nil: the app never estimates a number.
+struct TurnUsage: Equatable, Codable {
+    var inputTokens: Int?
+    var outputTokens: Int?
+    var costUSD: Double?
+
+    /// Nil when there is nothing to report.
+    static func reported(inputTokens: Int?, outputTokens: Int?, costUSD: Double?) -> TurnUsage? {
+        guard inputTokens != nil || outputTokens != nil || (costUSD ?? 0) > 0 else { return nil }
+        return TurnUsage(inputTokens: inputTokens, outputTokens: outputTokens, costUSD: costUSD)
+    }
+
+    static func + (new: TurnUsage, old: TurnUsage?) -> TurnUsage {
+        guard let old else { return new }
+        func sum<N: AdditiveArithmetic>(_ a: N?, _ b: N?) -> N? { a.map { $0 + (b ?? .zero) } ?? b }
+        return TurnUsage(inputTokens: sum(new.inputTokens, old.inputTokens), outputTokens: sum(new.outputTokens, old.outputTokens),
+                         costUSD: sum(new.costUSD, old.costUSD))
+    }
+
+    var tokens: Int? {
+        inputTokens == nil && outputTokens == nil ? nil : (inputTokens ?? 0) + (outputTokens ?? 0)
+    }
+
+    var note: String? {
+        formatUsageNote(inputTokens: inputTokens, outputTokens: outputTokens, costUSD: costUSD)
+    }
+
+    /// 840, 2.1k, 34k, 1.2M
+    static func compact(_ n: Int) -> String {
+        switch n {
+        case ..<1_000:     return "\(n)"
+        case ..<10_000:    return String(format: "%.1fk", Double(n) / 1_000).replacingOccurrences(of: ".0k", with: "k")
+        case ..<1_000_000: return "\(n / 1_000)k"
+        default:           return String(format: "%.1fM", Double(n) / 1_000_000)
+        }
+    }
+
+    static func money(_ usd: Double) -> String {
+        usd < 0.01 ? "<$0.01" : String(format: "$%.2f", usd)
+    }
+}
+
 /// Build a compact "↑in ↓out tok · $cost" line from whatever a provider reports.
 /// Returns nil when there's nothing useful to show.
 func formatUsageNote(inputTokens: Int?, outputTokens: Int?, costUSD: Double?) -> String? {
@@ -300,564 +358,465 @@ func formatUsageNote(inputTokens: Int?, outputTokens: Int?, costUSD: Double?) ->
     return "  " + parts.joined(separator: " · ")
 }
 
-// MARK: - Session Protocol
+// MARK: - Access
 
-protocol AgentSession: AnyObject {
-    var isRunning: Bool { get }
-    var isBusy: Bool { get }
-    var history: [AgentMessage] { get set }
-    /// Directory the CLI runs in. nil = the user's home directory. Set before
-    /// `start()`; the CLI's cwd is fixed at launch, so changing it later
-    /// requires restarting the session.
-    var workingDirectory: URL? { get set }
-    /// Model passed to the CLI via --model. nil = the provider's default.
-    var model: String? { get set }
+/// How much a pet's agent may do without asking.
+///
+/// The app used to start every CLI with its "skip all permissions" flag, in
+/// the user's home folder. That is not something to hand to a stranger, so
+/// asking first is now the default and full access is a choice made per pet.
+enum AgentAccess: String, CaseIterable, Codable {
+    case ask, edits, full
 
-    var onText: ((String) -> Void)? { get set }
-    var onError: ((String) -> Void)? { get set }
-    var onToolUse: ((String, [String: Any]) -> Void)? { get set }
-    var onToolResult: ((String, Bool) -> Void)? { get set }
-    var onSessionReady: (() -> Void)? { get set }
-    var onTurnComplete: (() -> Void)? { get set }
-    var onProcessExit: (() -> Void)? { get set }
-    /// Per-turn usage line (tokens / cost) when the provider reports it.
-    var onUsage: ((String) -> Void)? { get set }
-    /// Slash commands the provider advertises (e.g. from Claude's init event).
-    var onProviderCommands: (([String]) -> Void)? { get set }
+    var title: String {
+        switch self {
+        case .ask:   return "Ask first"
+        case .edits: return "Edit files"
+        case .full:  return "Full access"
+        }
+    }
 
-    func start()
-    func send(message: String)
-    func send(message: String, attachments: [ChatAttachment])
-    /// Cancel the in-flight turn (if any) without discarding the conversation.
-    /// One-shot providers keep their resume id; the persistent Claude session
-    /// restarts its process (its in-CLI context resets).
-    func interrupt()
-    func terminate()
-    /// Best-effort list of selectable models. Default: none (use Custom entry).
-    func listModels(completion: @escaping ([String]) -> Void)
+    /// For an agent that can't ask, "Ask first" has to mean "look but don't
+    /// touch", and the setting says so.
+    func explanation(for provider: AgentProvider) -> String {
+        switch (self, provider.asksHere) {
+        case (.ask, true):    return "Asks you in the notch before it changes or runs anything."
+        case (.ask, false):   return "Can read and answer, but not change files. \(provider.displayName) can't ask from here."
+        case (.edits, true):  return "Edits files in its folder freely. Asks before running commands."
+        case (.edits, false): return "Can edit files in its folder."
+        case (.full, _):      return "Runs anything without asking. Use only where that is safe."
+        }
+    }
 }
 
-extension AgentSession {
+/// An agent asking whether it may go ahead.
+/// Names of tools, in words.
+enum ToolName {
+    /// "mcp__github__create_issue" is "github: create issue".
+    static func plain(_ tool: String) -> String {
+        let parts = tool.components(separatedBy: "__")
+        guard isFromServer(tool), parts.count > 2 else { return tool }
+        // Claude's own connectors are called "claude_ai_Gmail".
+        let server = parts[1].replacingOccurrences(of: "^claude_ai_", with: "", options: .regularExpression)
+        return "\(server.replacingOccurrences(of: "_", with: " ")): \(spaced(parts[2...].joined(separator: "_")))"
+    }
+
+    /// Tools from an MCP server can do anything, whatever they are called.
+    static func isFromServer(_ tool: String) -> Bool { tool.hasPrefix("mcp__") }
+
+    /// "dangerouslyDisableSandbox" and "owner_id", as people write them.
+    static func spaced(_ name: String) -> String {
+        name.replacingOccurrences(of: "([a-z0-9])([A-Z])", with: "$1_$2", options: .regularExpression)
+            .split(separator: "_").map { $0.dropFirst().contains(where: \.isUppercase) ? String($0) : $0.lowercased() }
+            .joined(separator: " ")
+    }
+}
+
+struct PermissionRequest: Identifiable {
+    struct Question: Equatable {
+        struct Option: Equatable { let label: String; let detail: String }
+        let text: String
+        let options: [Option]
+        let allowsSeveral: Bool
+    }
+    enum Kind: Equatable {
+        case tool
+        case plan(String)
+        case questions([Question])
+    }
+
+    struct Detail: Equatable {
+        let name, value: String
+        var isLong: Bool { value.utf8.count > 80 || value.contains(where: \.isNewline) }
+    }
+
+    let id: String
+    let provider: AgentProvider
+    let tool: String
+    /// The exact command, place or address, and everything else that was sent
+    /// along with it. Never shortened here: people should be able to read all of
+    /// what they are agreeing to.
+    let detail: String
+    let others: [Detail]
+    /// What it is good for, in the agent's own words.
+    let purpose: String?
+    /// What it would do to files, as far as it has said so.
+    let changes: [FileChange]
+    let kind: Kind
+    let input: [String: Any]
+    /// Rules Claude offers to remember, passed back untouched.
+    let suggestions: [[String: Any]]
+    /// What "Allow in this chat" would go on allowing, in a few words. Nil if
+    /// that is not on offer.
+    let chatRule: String?
+
+    /// The answer in Claude's own words.
+    func reply(_ decision: PermissionDecision) -> [String: Any] {
+        switch decision {
+        case .allow:
+            return ["behavior": "allow", "updatedInput": input]
+        case .allowForChat:
+            // Keep the CLI's own suggestion, but only for this chat. Nothing is
+            // written to the user's settings.
+            let rules = suggestions.map { $0.merging(["destination": "session"]) { _, new in new } }
+            return ["behavior": "allow", "updatedInput": input].merging(rules.isEmpty ? [:] : ["updatedPermissions": rules]) { a, _ in a }
+        case .answer(let answers):
+            return ["behavior": "allow", "updatedInput": input.merging(["answers": answers]) { _, new in new }]
+        case .deny:
+            return ["behavior": "deny", "message": "The user said no."]
+        }
+    }
+
+    init(id: String, provider: AgentProvider, tool: String, input: [String: Any],
+         suggestions: [[String: Any]] = [], chatRule: String? = nil, changes: [FileChange]? = nil) {
+        self.id = id
+        self.provider = provider
+        self.tool = tool
+        self.input = input
+        self.suggestions = suggestions
+        self.chatRule = chatRule ?? Self.words(for: suggestions)
+        self.changes = (changes ?? FileChange.read(tool: tool, input: input)).filter { !$0.lines.isEmpty }
+        purpose = tool == "Bash" ? input["description"] as? String : nil
+        let main = ["command", "file_path", "notebook_path", "path", "url", "query", "pattern"].first { (input[$0] as? String)?.isEmpty == false }
+        detail = main.flatMap { input[$0] as? String } ?? ""
+        let rest = input.keys.sorted().compactMap { key -> Detail? in
+            if key == main || tool == "Bash" && ["description", "timeout"].contains(key) { return nil }
+            return Self.words(for: input[key]).map { Detail(name: ToolName.spaced(key), value: $0) }
+        }
+        // A long text would push everything else out of sight.
+        others = rest.filter { !$0.isLong } + rest.filter(\.isLong)
+        if tool == "ExitPlanMode", let plan = input["plan"] as? String {
+            kind = .plan(plan)
+        } else if tool == "AskUserQuestion", let raw = input["questions"] as? [[String: Any]], !raw.isEmpty {
+            kind = .questions(raw.map { q in
+                Question(text: q["question"] as? String ?? "",
+                         options: (q["options"] as? [[String: Any]] ?? []).map {
+                             .init(label: $0["label"] as? String ?? "", detail: $0["description"] as? String ?? "")
+                         },
+                         allowsSeveral: q["multiSelect"] as? Bool ?? false)
+            })
+        } else {
+            kind = .tool
+        }
+    }
+
+    /// What it wants to do. Only says what is certain for this very tool: one
+    /// called "create_refund" doesn't add a file.
+    var wish: String {
+        let files = Set(changes.map(\.path)).count
+        switch tool {
+        case "Bash":                                return "run a command"
+        case "Delete":                              return "delete a file"
+        case "Move":                                return "move a file"
+        case _ where files > 1:                     return "change \(files) files"
+        case _ where files == 1:                    return changes.allSatisfy(\.isNew) ? "add a file" : "change a file"
+        case "Edit", "MultiEdit", "Write", "NotebookEdit": return "change a file"
+        case "Read":                                return "read a file"
+        case "Glob", "Grep", "LS", "Search":        return "look through files"
+        case "WebFetch":                            return "open a web page"
+        case "WebSearch":                           return "search the web"
+        case "Agent", "Task":                       return "call in a helper"
+        default:                                    return "use \(ToolName.plain(tool))"
+        }
+    }
+
+    private static func words(for value: Any?) -> String? {
+        switch value {
+        case nil, is NSNull:      return nil
+        case let text as String:  return text.isEmpty ? "(empty)" : text
+        case let n as NSNumber:   return CFGetTypeID(n) == CFBooleanGetTypeID() ? (n.boolValue ? "yes" : "no") : n.stringValue
+        case let other?:
+            guard JSONSerialization.isValidJSONObject(other) else { return "\(other)" }
+            func json(_ options: JSONSerialization.WritingOptions) -> String {
+                (try? JSONSerialization.data(withJSONObject: other, options: options)).map { String(decoding: $0, as: UTF8.self) } ?? "\(other)"
+            }
+            let short = json([.sortedKeys, .withoutEscapingSlashes])
+            return short.count < 90 ? short : json([.sortedKeys, .withoutEscapingSlashes, .prettyPrinted])
+        }
+    }
+
+    /// Claude's rules look like "Bash" with "npm test:*".
+    private static func words(for suggestions: [[String: Any]]) -> String? {
+        let parts = suggestions.flatMap { one -> [String] in
+            switch one["type"] as? String {
+            case "addRules"?, "replaceRules"?:
+                return (one["rules"] as? [[String: Any]] ?? []).map { rule in
+                    let tool = rule["toolName"] as? String ?? "this tool"
+                    guard let content = rule["ruleContent"] as? String, !content.isEmpty else { return "any use of \(ToolName.plain(tool))" }
+                    return content.hasSuffix(":*") ? content.dropLast(2) + " …" : content
+                }
+            case "setMode"?:
+                return [one["mode"] as? String == "acceptEdits" ? "all changes to files" : "\(one["mode"] as? String ?? "another") mode"]
+            case "addDirectories"?:
+                return (one["directories"] as? [String] ?? []).map { "files in \(($0 as NSString).lastPathComponent)" }
+            default:
+                return []
+            }
+        }
+        return suggestions.isEmpty ? nil : parts.isEmpty ? "what Claude suggests" : parts.joined(separator: ", ")
+    }
+}
+
+enum PermissionDecision {
+    case allow
+    /// Allow this and whatever rule the CLI suggested, until the chat ends.
+    case allowForChat
+    case deny
+    /// Answers to `Kind.questions`, keyed by the question's text.
+    case answer([String: String])
+}
+
+// MARK: - Session
+
+/// One conversation with an agent, through its command line tool. What all of
+/// them share is here: finding the tool, running it, and telling the pet how it
+/// goes. A subclass knows what its own tool wants to hear and what it says.
+class AgentSession {
+    let provider: AgentProvider
+    init(_ provider: AgentProvider) { self.provider = provider }
+
+    // The tool takes these when it starts, so set them before `start()`.
+    /// Where it works. Nil is the user's home folder.
+    var workingDirectory: URL?
+    /// Nil is the agent's own choice.
+    var model: String?
+    var access: AgentAccess = .ask
+
+    var history: [AgentMessage] = []
+    /// It can be sent a message.
+    var isRunning = false
+    /// It is working on one.
+    var isBusy = false
+
+    var onText: ((String) -> Void)?
+    var onError: ((String) -> Void)?
+    var onToolUse: ((String, [String: Any]) -> Void)?
+    var onToolResult: ((String, Bool) -> Void)?
+    var onSessionReady: (() -> Void)?
+    var onTurnComplete: (() -> Void)?
+    var onProcessExit: (() -> Void)?
+    /// What the turn used, if the agent says so.
+    var onUsage: ((TurnUsage) -> Void)?
+    /// The slash commands the agent knows.
+    var onProviderCommands: (([String]) -> Void)?
+    /// The agent waits for an answer.
+    var onPermission: ((PermissionRequest) -> Void)?
+    /// It stopped waiting, so the question should disappear.
+    var onPermissionWithdrawn: ((String) -> Void)?
+
+    /// The agent's own name for this conversation, to go on with it later.
+    /// Without one it knows nothing of what was said.
+    var resumeId: String? { didSet { if resumeId == nil { spent = 0 } } }
+    /// What the conversation has cost so far, as far as that is known.
+    var spent: Double? = 0
+    /// It holds something that would be lost if it left, such as what you
+    /// allowed for this chat.
+    var staysOn = false
+    /// It no longer has the conversation, and is about to begin a new one.
+    private var startsOver = false
+
+    var process: AgentProcess?
+    var path = ""
+    private var log: [String] = []
+    private var isEnded = false
+
+    var folder: URL { workingDirectory ?? FileManager.default.homeDirectoryForCurrentUser }
+
+    // MARK: What the pet asks of it
+
+    func start() {
+        ShellEnvironment.resolve { [weak self] _ in
+            // Never at once, or it could fail before the message is on its way.
+            DispatchQueue.main.async {
+                guard let self, !self.isEnded else { return }
+                guard let path = ShellEnvironment.find(self.provider.binaryCandidates) else {
+                    self.fail("\(self.provider.displayName) was not found on this Mac.\n\n\(self.provider.installInstructions)")
+                    self.onProcessExit?()
+                    return
+                }
+                self.path = path
+                self.found()
+            }
+        }
+    }
+
+    func send(message: String, attachments: [ChatAttachment] = []) {}
+
+    /// Stop the turn, and keep the conversation.
+    func interrupt() {
+        guard isBusy else { return }
+        isBusy = false
+        process?.stop()
+        process = nil
+    }
+
+    func terminate() {
+        isEnded = true
+        isRunning = false
+        isBusy = false
+        process?.stop()
+        process = nil
+    }
+
+    func answer(_ request: PermissionRequest, _ decision: PermissionDecision) {}
+
+    /// The models to choose from, as far as the agent can say.
     func listModels(completion: @escaping ([String]) -> Void) { completion([]) }
-}
 
-// MARK: - Default attachment handling
+    // MARK: What a subclass fills in
 
-extension AgentSession {
-    /// Non-Claude sessions: prepend text file contents into the message; note images by filename.
-    func send(message: String, attachments: [ChatAttachment]) {
-        guard !attachments.isEmpty else { send(message: message); return }
-        var prefix = ""
-        for att in attachments {
-            switch att.kind {
-            case .text(let content): prefix += "[\(att.filename)]\n\(content)\n\n"
-            case .image:             prefix += "[Image: \(att.filename)]\n"
-            }
+    /// The tool was found.
+    func found() {
+        isRunning = true
+        onSessionReady?()
+    }
+
+    func parseLine(_ line: String) {}
+
+    /// The tool has exited, though most stay for the next message.
+    func ended(_ status: Int32) {
+        if isBusy, let lastWords { fail(lastWords) }
+        guard !startsOver else { return }
+        isRunning = false
+        isBusy = false
+        onProcessExit?()
+    }
+
+    /// Ask the last question again, of an agent that starts afresh.
+    func again() {}
+
+    /// Whether it can leave until the next message. It would come back knowing
+    /// what was said, but not with what it left running.
+    var mayLeave: Bool {
+        guard let process else { return false }
+        return !isBusy && !staysOn && process.isQuiet && !process.leftSomethingRunning
+    }
+
+    // MARK: What a subclass uses
+
+    /// What was said before, for an agent that has no memory of it: it lost the
+    /// conversation, or works in another folder now.
+    var recap: String {
+        guard resumeId == nil else { return "" }
+        var said: [String] = [], room = 12_000
+        for message in history.dropLast().reversed() where message.role == .user || message.role == .assistant {
+            let line = (message.role == .user ? "Me: " : "You: ") + message.text
+            room -= line.count
+            guard room > 0 else { break }
+            said.insert(line, at: 0)
         }
-        send(message: prefix + message)
-    }
-}
-
-// MARK: - Headless self-test
-
-/// Exercises each provider through the app's own `AgentSession` implementation
-/// — process launch, argv, streaming, output parsing, turn completion — rather
-/// than through the CLI directly.
-///
-/// `scripts/check-agents.py` proves the CLIs accept our arguments. It cannot
-/// prove we understand what they send back: a provider can rename an event or
-/// reshape its JSON and still accept every flag, leaving a pet that sits in the
-/// thinking pose forever. This closes that gap.
-///
-///     "/Applications/Mini Pet Agents.app/Contents/MacOS/Mini Pet Agents" \
-///         --self-test-agents [--only claude,codex]
-enum AgentSelfTest {
-    private static let probe = "Reply with exactly: PETOK"
-    private static let marker = "PETOK"
-
-    enum Outcome {
-        case pass(String)
-        case auth
-        case fail(String)
-        case skipped(String)
+        return said.isEmpty ? "" : "For your memory, this is what we said before:\n\n\(said.joined(separator: "\n\n"))\n\nMy message now:\n\n"
     }
 
-    static func run(only: [String]?, timeout: TimeInterval) -> Never {
-        let providers = AgentProvider.allCases.filter {
-            only == nil || only!.contains($0.rawValue)
-        }
-        // An app bundle's stdout is fully buffered, so a batched report at the
-        // end arrives as nothing at all if anything goes sideways. Unbuffer and
-        // emit each provider the moment it resolves — this doubles as progress
-        // for a run that can take several minutes.
-        setvbuf(stdout, nil, _IONBF, 0)
-
-        var anyFailed = false
-        say("")
-        for provider in providers {
-            let outcome = exercise(provider, timeout: timeout)
-            let (mark, detail): (String, String)
-            switch outcome {
-            case .pass(let d):    (mark, detail) = ("ok  ", d)
-            case .auth:           (mark, detail) = ("auth", "not signed in — app showed the sign-in prompt")
-            case .skipped(let d): (mark, detail) = ("skip", d)
-            case .fail(let d):
-                (mark, detail) = ("FAIL", d)
-                anyFailed = true
-            }
-            say("  \(mark)  \(provider.rawValue.padding(toLength: 10, withPad: " ", startingAt: 0)) \(detail)")
-        }
-
-        say("")
-        say(anyFailed
-            ? "A provider failed inside the app's own session layer."
-            : "Every provider completed a turn through the app's session layer.")
-        fflush(stdout)
-        exit(anyFailed ? 1 : 0)
+    /// Agents report what the whole conversation has cost. This is what the
+    /// last message added to it.
+    func added(to total: Double?) -> Double? {
+        guard let total else { return nil }
+        defer { spent = total }
+        return spent.flatMap { total > $0 ? total - $0 : nil }
     }
 
-    /// stdout for the report, mirrored to stderr so the result survives even if
-    /// the caller only captured one of them.
-    private static func say(_ line: String) {
-        print(line)
-        fflush(stdout)
-    }
-
-    /// Send one message and wait for the session to report the turn finished.
-    private static func exercise(_ provider: AgentProvider, timeout: TimeInterval) -> Outcome {
-        guard installedBinary(for: provider) != nil else {
-            return .skipped("\(provider.binaryCandidates.joined(separator: "/")) not installed")
-        }
-
-        let session = provider.createSession()
-        var streamed = ""
-        var failure: String?
-        var finished = false
-
-        session.onText = { streamed += $0 }
-        session.onTurnComplete = { finished = true }
-        session.onError = { message in
-            if failure == nil { failure = message }
-            finished = true
-        }
-        session.onProcessExit = { finished = true }
-
-        session.start()
-        // start() spawns a process; persistent sessions aren't writable until
-        // it's up. Give it a moment rather than racing the spawn.
-        pump(until: { session.isRunning }, deadline: Date().addingTimeInterval(15))
-        guard session.isRunning else {
-            session.terminate()
-            return .fail("session never reported running")
-        }
-
-        session.send(message: probe)
-        pump(until: { finished }, deadline: Date().addingTimeInterval(timeout))
-        session.terminate()
-
-        if let failure = failure {
-            if looksLikeAuthFailure(failure) { return .auth }
-            return .fail(oneLine(failure))
-        }
-        if !finished { return .fail("no turn-complete within \(Int(timeout))s") }
-        if streamed.contains(marker) { return .pass("turn completed, reply parsed") }
-        if streamed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return .fail("turn completed but no text was parsed from the reply")
-        }
-        return .pass("turn completed, reply parsed (marker not echoed verbatim)")
-    }
-
-    /// Run the main loop until `condition` holds or we pass `deadline`. The
-    /// session classes dispatch their callbacks to the main queue, so the loop
-    /// has to actually turn for any of this to make progress.
-    private static func pump(until condition: () -> Bool, deadline: Date) {
-        while !condition(), Date() < deadline {
-            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
-        }
-    }
-
-    /// Synchronous PATH lookup. ShellEnvironment.findBinary is async and the
-    /// run loop isn't turning yet at this point, so resolve it directly.
-    private static func installedBinary(for provider: AgentProvider) -> String? {
-        let path = ShellEnvironment.processEnvironment()["PATH"] ?? ""
-        let dirs = path.split(separator: ":").map(String.init)
-        for name in provider.binaryCandidates {
-            for dir in dirs where FileManager.default.isExecutableFile(atPath: "\(dir)/\(name)") {
-                return "\(dir)/\(name)"
-            }
-        }
-        return nil
-    }
-
-    private static func oneLine(_ s: String) -> String {
-        let flat = s.split(whereSeparator: \.isNewline).joined(separator: " ")
-        return String(flat.prefix(110))
-    }
-}
-
-// MARK: - Headless feature self-test
-//
-// NOTE: this and AgentSelfTest should live in their own SelfTest.swift. They're
-// here because adding a file means editing project.pbxproj by hand, which is
-// worth doing deliberately rather than in passing.
-
-/// Everything about the app that can be checked without a window or a pointer:
-/// sprite packs, the hit-test geometry, preference round-trips, and the string
-/// matchers that decide what the user is shown when a CLI misbehaves.
-///
-///     "…/Mini Pet Agents" --self-test-features
-enum FeatureSelfTest {
-    /// Canonical petdex row lengths. The padding past these is blank.
-    private static let canonical: [(PetState, Int)] = [
-        (.idle, 6), (.runRight, 8), (.runLeft, 8), (.waving, 4), (.jumping, 5),
-        (.failed, 8), (.waiting, 6), (.running, 6), (.review, 6),
-    ]
-
-    private static var failures = 0
-    private static var checks = 0
-
-    static func run() -> Never {
-        setvbuf(stdout, nil, _IONBF, 0)
-        print("")
-        spritePacks()
-        hitGeometry()
-        preferences()
-        matchers()
-        brokenPacks()
-        missingBinaries()
-        print("")
-        print(failures == 0
-              ? "All \(checks) feature checks passed."
-              : "\(failures) of \(checks) feature checks failed.")
-        fflush(stdout)
-        exit(failures == 0 ? 0 : 1)
-    }
-
-    // MARK: checks
-
-    private static func spritePacks() {
-        section("sprite packs")
-        let pets = PetLibrary.shared.pets
-        guard !pets.isEmpty else { return skip("no pets installed") }
-
-        for pet in pets {
-            guard let pack = PetPack.load(from: pet.folderURL) else {
-                fail("\(pet.slug): pack failed to load"); continue
-            }
-            for (state, expected) in canonical {
-                guard let frames = pack.frames[state] else {
-                    fail("\(pet.slug): missing \(state.rawValue)"); continue
-                }
-                expect(frames.count == expected,
-                       "\(pet.slug) \(state.rawValue): \(frames.count) frames, expected \(expected)")
-
-                // The blank-frame bug: a padded cell inside the animation makes
-                // the pet vanish for a beat at the end of every cycle.
-                var blank: [Int] = []
-                for (i, img) in frames.enumerated() {
-                    var r = CGRect(origin: .zero, size: img.size)
-                    guard let cg = img.cgImage(forProposedRect: &r, context: nil, hints: nil) else { continue }
-                    if SpriteHitGeometry.isBlank(cg) { blank.append(i) }
-                }
-                expect(blank.isEmpty, blank.isEmpty
-                       ? "\(pet.slug) \(state.rawValue): no blank frames"
-                       : "\(pet.slug) \(state.rawValue): blank frame(s) at \(blank) — pet will blink out")
-            }
-        }
-    }
-
-    private static func hitGeometry() {
-        section("hit testing")
-        guard let pet = PetLibrary.shared.pets.first,
-              let pack = PetPack.load(from: pet.folderURL),
-              let first = pack.frames[.idle]?.first else { return skip("no pet to sample") }
-        var r = CGRect(origin: .zero, size: first.size)
-        guard let cg = first.cgImage(forProposedRect: &r, context: nil, hints: nil) else {
-            return fail("idle frame has no CGImage")
-        }
-
-        // A square window around a taller-than-wide frame letterboxes left and
-        // right; those columns must not accept clicks.
-        let box = CGSize(width: 96, height: 96)
-        expect(SpriteHitGeometry.alpha(of: cg, atLayerPoint: CGPoint(x: 0.5, y: 48), layerSize: box) == 0,
-               "left letterbox column should be transparent")
-        expect(SpriteHitGeometry.alpha(of: cg, atLayerPoint: CGPoint(x: 95.5, y: 48), layerSize: box) == 0,
-               "right letterbox column should be transparent")
-        expect(SpriteHitGeometry.alpha(of: cg, atLayerPoint: CGPoint(x: -1, y: 48), layerSize: box) == 0,
-               "points outside the layer should be transparent")
-
-        // The sprite's own body must be hittable, or clicking a pet does nothing.
-        var opaque = 0
-        for y in stride(from: 4, to: 92, by: 4) {
-            for x in stride(from: 4, to: 92, by: 4) {
-                if SpriteHitGeometry.alpha(of: cg, atLayerPoint: CGPoint(x: CGFloat(x), y: CGFloat(y)),
-                                           layerSize: box) > 30.0 / 255.0 { opaque += 1 }
-            }
-        }
-        expect(opaque > 60, "sprite body should be broadly clickable (got \(opaque) opaque sample points)")
-
-        // Orientation: a petdex sprite stands on the ground, so the bottom half
-        // of the frame carries more ink than the very top. A vertical flip in
-        // the mapping shows up here.
-        func inkRow(_ y: CGFloat) -> Int {
-            stride(from: 4, to: 92, by: 2).reduce(0) {
-                $0 + (SpriteHitGeometry.alpha(of: cg, atLayerPoint: CGPoint(x: CGFloat($1), y: y),
-                                              layerSize: box) > 0.1 ? 1 : 0)
-            }
-        }
-        expect(inkRow(20) >= inkRow(92), "sprite should be denser near its feet than above its head (flip check)")
-    }
-
-    private static func preferences() {
-        section("preferences")
-        let slug = "selftest-pet"
-        let before = PetLibrary.preferredPlacement(for: slug)
-
-        for mode in PlacementMode.allCases {
-            PetLibrary.setPreferredPlacement(mode, for: slug)
-            expect(PetLibrary.preferredPlacement(for: slug) == mode,
-                   "placement \(mode.rawValue) should round-trip")
-        }
-        PetLibrary.setPreferredModel("some-model", for: slug)
-        expect(PetLibrary.preferredModel(for: slug) == "some-model", "model should round-trip")
-        PetLibrary.setPreferredModel(nil, for: slug)
-        expect(PetLibrary.preferredModel(for: slug) == nil, "clearing the model should stick")
-
-        // Removed option values linger in UserDefaults from older builds —
-        // `alwaysWalk` was a real MovementMode until it was dropped. Resolving
-        // one must fall back, not crash or return something unusable.
-        UserDefaults.standard.set("alwaysWalk", forKey: "pet.\(slug).movementMode")
-        let resolved = PetLibrary.resolvedMovementMode(for: slug)
-        expect(MovementMode.allCases.contains(resolved),
-               "a removed movementMode value should fall back to a valid mode (got \(resolved.rawValue))")
-        UserDefaults.standard.set("ludicrous", forKey: "pet.\(slug).walkSpeed")
-        expect(WalkSpeed.allCases.contains(PetLibrary.resolvedWalkSpeed(for: slug)),
-               "an unknown walkSpeed should fall back to a valid speed")
-
-        for suffix in ["placement", "model", "movementMode", "walkSpeed"] {
-            UserDefaults.standard.removeObject(forKey: "pet.\(slug).\(suffix)")
-        }
-        PetLibrary.setPreferredPlacement(before, for: slug)
-        UserDefaults.standard.removeObject(forKey: "pet.\(slug).placement")
-    }
-
-    private static func matchers() {
-        section("error matchers")
-        // The app's own sign-in message has to satisfy its own matcher, or a
-        // signed-out provider shows a raw stderr dump instead of guidance.
-        for provider in AgentProvider.allCases {
-            expect(looksLikeAuthFailure(provider.notSignedInMessage),
-                   "\(provider.rawValue): its own sign-in message should match the auth matcher")
-        }
-        // Real wording seen in the wild.
-        for sample in ["Error: Authentication required. Please run 'agent login' first.",
-                       "You are not logged in. Please run /login",
-                       "401 Unauthorized"] {
-            expect(looksLikeAuthFailure(sample), "should recognise: \(sample)")
-        }
-        expect(!looksLikeAuthFailure("file not found: config.toml"),
-               "an ordinary error should not be read as a sign-in problem")
-
-        expect(meaningfulStderr("Reading additional input from stdin...") == nil,
-               "codex stdin chatter should be dropped entirely")
-        expect(meaningfulStderr("Reading additional input from stdin...\nError: boom") == "Error: boom",
-               "a real error alongside chatter should survive")
-        expect(meaningfulStderr("   \n  \n") == nil, "whitespace-only stderr should be dropped")
-        expect(meaningfulStderr("Error: boom") == "Error: boom", "a real error should pass through")
-    }
-
-    /// E-06 — a pack that is damaged on disk must be skipped, not crash the
-    /// app or take the other pets down with it.
-    private static func brokenPacks() {
-        section("damaged pet packs")
-        let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("mpa-selftest-\(UUID().uuidString)")
-        defer { try? fm.removeItem(at: root) }
-
-        func makeCase(_ name: String, json: String?, sheet: Bool) -> URL {
-            let dir = root.appendingPathComponent(name)
-            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-            if let json = json {
-                try? json.write(to: dir.appendingPathComponent("pet.json"),
-                                atomically: true, encoding: .utf8)
-            }
-            if sheet {
-                try? Data("not an image".utf8)
-                    .write(to: dir.appendingPathComponent("spritesheet.png"))
-            }
-            return dir
-        }
-
-        expect(PetPack.load(from: makeCase("empty", json: nil, sheet: false)) == nil,
-               "a directory with no pet.json is skipped")
-        expect(PetPack.load(from: makeCase("badjson", json: "{ not json", sheet: true)) == nil,
-               "malformed pet.json is skipped")
-        expect(PetPack.load(from: makeCase("nosheet", json: "{\"id\":\"x\"}", sheet: false)) == nil,
-               "a pack with no spritesheet is skipped")
-        expect(PetPack.load(from: makeCase("badsheet", json: "{\"id\":\"x\"}", sheet: true)) == nil,
-               "an undecodable spritesheet is skipped")
-        expect(PetPack.load(from: root.appendingPathComponent("does-not-exist")) == nil,
-               "a missing directory is skipped")
-    }
-
-    /// E-02 — when a CLI isn't installed the user needs to be told which one
-    /// and how to get it, not handed a launch failure.
-    private static func missingBinaries() {
-        section("missing CLI guidance")
-        for provider in AgentProvider.allCases {
-            let text = provider.installInstructions
-            expect(!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                   "\(provider.rawValue): has install instructions")
-            let mentionsBinary = provider.binaryCandidates.contains { text.contains($0) }
-            expect(mentionsBinary || text.contains("http"),
-                   "\(provider.rawValue): instructions name the binary or link somewhere")
-        }
-    }
-
-    // MARK: harness
-
-    private static func section(_ name: String) { print("  \(name)") }
-    private static func skip(_ why: String) { print("    skip  \(why)") }
-    private static func fail(_ why: String) { failures += 1; checks += 1; print("    FAIL  \(why)") }
-    private static func expect(_ condition: Bool, _ description: String) {
-        checks += 1
-        if condition { print("    ok    \(description)") }
-        else { failures += 1; print("    FAIL  \(description)") }
-    }
-}
-
-// MARK: - Headless edge-case self-test
-
-/// Failure paths that need a real subprocess: a CLI dying mid-turn, a second
-/// message arriving while one is in flight, a working directory that no longer
-/// exists, and cleanup on quit. These are the ones that bite real users, and
-/// none of them are reachable from a pure-logic test.
-///
-///     "…/Mini Pet Agents" --self-test-edges [--provider codex]
-enum EdgeSelfTest {
-    private static var failures = 0
-    private static var checks = 0
-
-    static func run(provider: AgentProvider) -> Never {
-        setvbuf(stdout, nil, _IONBF, 0)
-        print("")
-        print("  edge cases via \(provider.rawValue)")
-        badWorkingDirectory(provider)
-        busyGuard(provider)
-        killedMidTurn(provider)
-        terminateIsClean(provider)
-        print("")
-        print(failures == 0
-              ? "All \(checks) edge-case checks passed."
-              : "\(failures) of \(checks) edge-case checks failed.")
-        fflush(stdout)
-        exit(failures == 0 ? 0 : 1)
-    }
-
-    /// E-08 — a stale per-pet working directory must produce a visible error,
-    /// not a pet stuck in the thinking pose forever.
-    private static func badWorkingDirectory(_ provider: AgentProvider) {
-        let session = provider.createSession()
-        session.workingDirectory = URL(fileURLWithPath: "/nope/does/not/exist-\(UUID().uuidString)")
-        var reported: String?
-        var settled = false
-        session.onError = { if reported == nil { reported = $0 }; settled = true }
-        session.onTurnComplete = { settled = true }
-        session.start()
-        pump(until: { session.isRunning }, for: 10)
-        session.send(message: "hello")
-        pump(until: { settled }, for: 25)
-        session.terminate()
-
-        expect(settled, "E-08 a missing working directory settles instead of hanging")
-        expect(reported?.isEmpty == false, "E-08 the failure is reported to the user")
-        expect(!session.isBusy, "E-08 the session doesn't stay busy afterwards")
-    }
-
-    /// E-05 — a second prompt while one is in flight is refused with an
-    /// explanation, and does not disturb the turn already running.
-    private static func busyGuard(_ provider: AgentProvider) {
-        let session = provider.createSession()
-        var messages: [String] = []
-        session.onError = { messages.append($0) }
-        session.start()
-        pump(until: { session.isRunning }, for: 15)
-        session.send(message: "Count slowly to twenty, one number per line.")
-        pump(until: { session.isBusy }, for: 10)
-        let wasBusy = session.isBusy
-        session.send(message: "second message while busy")
-        pump(until: { !messages.isEmpty }, for: 5)
-        session.interrupt()
-        session.terminate()
-
-        expect(wasBusy, "E-05 the session reports busy during a turn")
-        expect(messages.contains { $0.lowercased().contains("still working") },
-               "E-05 a second message is refused with an explanation")
-    }
-
-    /// E-03 — the CLI dying mid-turn must surface and clear, so the pet
-    /// recovers rather than sitting in the thinking pose.
-    private static func killedMidTurn(_ provider: AgentProvider) {
-        let session = provider.createSession()
-        var settled = false
-        session.onError = { _ in settled = true }
-        session.onTurnComplete = { settled = true }
-        session.onProcessExit = { settled = true }
-        session.start()
-        pump(until: { session.isRunning }, for: 15)
-        session.send(message: "Count slowly to fifty, one number per line.")
-        pump(until: { session.isBusy }, for: 10)
-
-        // Kill the child out from under the session.
-        let pattern = provider.binaryCandidates.first ?? "codex"
-        _ = shell("/usr/bin/pkill", ["-f", pattern])
-        pump(until: { settled }, for: 25)
-        let busyAfter = session.isBusy
-        session.terminate()
-
-        expect(settled, "E-03 a killed CLI is noticed rather than hanging the turn")
-        expect(!busyAfter, "E-03 the session clears busy so the pet can recover")
-    }
-
-    /// E-12 — quitting with a turn in flight must leave nothing behind, and
-    /// terminate must be safe to call twice.
-    private static func terminateIsClean(_ provider: AgentProvider) {
-        let session = provider.createSession()
-        session.start()
-        pump(until: { session.isRunning }, for: 15)
-        session.send(message: "Count slowly to fifty, one number per line.")
-        pump(until: { session.isBusy }, for: 10)
-        session.terminate()
-        pump(until: { !session.isRunning }, for: 5)
-
-        expect(!session.isRunning, "E-12 terminate stops the session")
-        expect(!session.isBusy, "E-12 terminate clears the busy flag")
-        session.terminate()   // must not crash
-        expect(true, "E-12 terminate is safe to call twice")
-    }
-
-    // MARK: harness
-
+    /// Starts the tool. If it won't start, the pet says why.
     @discardableResult
-    private static func shell(_ path: String, _ args: [String]) -> Int32 {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: path)
-        p.arguments = args
-        p.standardOutput = FileHandle.nullDevice
-        p.standardError = FileHandle.nullDevice
-        do { try p.run(); p.waitUntilExit(); return p.terminationStatus } catch { return -1 }
-    }
-
-    private static func pump(until condition: () -> Bool, for seconds: TimeInterval) {
-        let deadline = Date().addingTimeInterval(seconds)
-        while !condition(), Date() < deadline {
-            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+    func launch(_ arguments: [String], environment: [String: String] = [:], takesInput: Bool = false) -> Bool {
+        let new = AgentProcess(path, arguments, in: folder, environment: ShellEnvironment.processEnvironment().merging(environment) { $1 },
+                               takesInput: takesInput)
+        process?.forget()
+        (log, startsOver) = ([], false)
+        new.onLine = { [weak self] in self?.parseLine($0) }
+        new.onLog = { [weak self] line in
+            self?.log.append(String(line.prefix(300)))
+            if let extra = self?.log.count, extra > 8 { self?.log.removeFirst() }
         }
+        new.onEnd = { [weak self] status in
+            guard let self else { return }
+            self.process = nil
+            self.ended(status)
+            guard self.startsOver else { return }
+            self.startsOver = false
+            self.again()
+        }
+        do { try new.start() } catch {
+            (isRunning, isBusy) = (false, false)
+            let isGone = !FileManager.default.fileExists(atPath: folder.path)
+            fail(isGone ? "The folder \(folder.path) is gone. Give this pet another one in Settings."
+                        : "\(provider.displayName) could not be started: \(error.localizedDescription)")
+            // The next message tries again from the beginning.
+            onProcessExit?()
+            return false
+        }
+        process = new
+        return true
     }
 
-    private static func expect(_ condition: Bool, _ description: String) {
-        checks += 1
-        if condition { print("    ok    \(description)") }
-        else { failures += 1; print("    FAIL  \(description)") }
+    /// What it logged last, in case it ended without saying why.
+    var lastWords: String? { meaningfulStderr(log.joined(separator: "\n")) }
+
+    /// It went wrong. Only for what the agent calls a failure: a reply that
+    /// merely mentions signing in is not a sign-in problem.
+    func fail(_ text: String) {
+        guard !startsOver else { return }
+        if resumeId != nil, isBusy, Self.meansForgotten(text) {
+            (resumeId, startsOver) = (nil, true)
+            return
+        }
+        let text = looksLikeAuthFailure(text) ? provider.notSignedInMessage
+            : Self.isAboutModel(text) ? "\(provider.displayName) can't use \(model ?? "the model it chose"). Choose another one in this pet's settings, or update \(provider.displayName).\n\n\(text)"
+            : text
+        history.append(AgentMessage(role: .error, text: text))
+        onError?(text)
+    }
+
+    func finish() {
+        guard isBusy, !startsOver else { return }
+        isBusy = false
+        onTurnComplete?()
+    }
+
+    /// "The requested model is not supported", "model: claude-x not found"
+    static func isAboutModel(_ text: String) -> Bool {
+        text.range(of: "\\bmodel\\b.{0,60}\\b(not (supported|found|available|exist)|doesn't exist|unavailable)\\b", options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// "No conversation found with session ID", "no rollout found for thread id"
+    static func meansForgotten(_ text: String) -> Bool {
+        let thing = "(conversation|session|chat|thread|rollout)"
+        return text.range(of: "\\b(no|unknown|invalid)\\b( saved)? \(thing)\\b|\\b\(thing)\\b.{0,80}\\b(not found|not exist|doesn't exist|expired)\\b",
+                          options: [.regularExpression, .caseInsensitive]) != nil
+    }
+}
+
+/// An agent whose tool answers one message and then exits.
+class OneShotSession: AgentSession {
+    /// The last message, with what was attached to it.
+    private var question = ""
+
+    func arguments(for message: String) -> [String] { [message] }
+
+    /// These only take words, so a text file goes along in full, and a picture
+    /// by its name.
+    override func send(message: String, attachments: [ChatAttachment] = []) {
+        guard isRunning, !isBusy else { return }
+        isBusy = true
+        history.append(AgentMessage(role: .user, text: message))
+        let files = attachments.map { file -> String in
+            if case .text(let content) = file.kind { return "[\(file.filename)]\n\(content)\n\n" }
+            return "[Image: \(file.filename)]\n"
+        }
+        question = files.joined() + message
+        again()
+    }
+
+    override func again() { if isBusy { launch(arguments(for: recap + question)) } }
+
+    /// The tool warns about all sorts of things in its log, so that only counts
+    /// when there was no answer.
+    override func ended(_ status: Int32) {
+        guard isBusy else { return }
+        let last = history.last?.role
+        if last != .error, status != 0 || last == .user {
+            fail(lastWords ?? "\(provider.displayName) stopped without an answer.")
+        }
+        finish()
     }
 }

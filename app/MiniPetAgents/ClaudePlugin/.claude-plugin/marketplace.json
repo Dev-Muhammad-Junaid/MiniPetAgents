@@ -1,0 +1,7 @@
+{
+  "name": "mini-pet-agents-app",
+  "owner": { "name": "Mini Pet Agents" },
+  "plugins": [
+    { "name": "mini-pet-agents", "source": "./plugin", "description": "Shows your sessions in the notch and lets you answer them there." }
+  ]
+}

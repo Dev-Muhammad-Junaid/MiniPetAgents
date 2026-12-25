@@ -94,9 +94,16 @@ to a large share of users.
 
 ## 4. Identity
 
-- **Mark.** An orb with two eyes reads as a face at 16px and as a presence at
-  512px, and it is the same shape as the resting notch state — so the app icon
-  literally *is* the idle UI. That is the cheapest possible coherence win.
+- **Mark.** The notch, awake: a piece of black glass that hangs from the top
+  edge, with two eyes and a tail that curls round. It says where the app lives and
+  that something in there is alive, and it works as one flat shape, so the menu bar
+  shows the same mark. The icon is layered, so macOS can show it by day, at night,
+  tinted or clear. (Earlier marks were an orb with two eyes, which nobody could
+  place, and a cat looking up at a notch, which had too much in it.)
+- **Pets.** One silhouette, one material, two eyes. Jelly, plush, molten glass,
+  pearl, and lights behind glass: each can be told apart as a shadow, or by its
+  surface alone, at 28 points. A detail that is not one of those three has to earn
+  its place.
 - **Palette.** One neutral base (near-black, slightly warm) plus a status set:
   calm/working/done/failed. Status colour is the only colour in the product, so
   it always means something.
@@ -109,8 +116,11 @@ to a large share of users.
 
 ## 5. Motion
 
-Current physics are already honest — real sprite frames, inertial throw, no
-synthetic squash. Keep that rule. Where motion should improve:
+Two rules, for two kinds of pet. A pet from petdex plays the frames its artist
+drew, and the app adds nothing to them. Our own five are drawn as they move, so
+squash, lean and wobble belong to their drawing: springs carry every change from
+one act to the next, and whatever is loose on top follows the real movement. Where
+motion should improve:
 
 - **Status transitions**, not idle flourishes. The moment a turn completes is the
   one the user cares about; it deserves the best animation in the product.
