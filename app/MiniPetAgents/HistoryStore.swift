@@ -17,10 +17,7 @@ enum HistoryStore {
     private static func dir(for key: String) -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory,
                                             in: .userDomainMask)[0]
-        let dir = base.appendingPathComponent("MiniPetAgents/history/\(sanitize(key))",
-                                              isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
+        return base.appendingPathComponent("MiniPetAgents/history/\(sanitize(key))", isDirectory: true)
     }
 
     // MARK: Session IDs
@@ -51,9 +48,10 @@ enum HistoryStore {
     }
 
     static func save(key: String, sessionId: String, messages: [AgentMessage]) {
-        let url = dir(for: key).appendingPathComponent(sessionId + ".json")
+        let folder = dir(for: key)
         guard let data = try? JSONEncoder().encode(messages) else { return }
-        try? data.write(to: url, options: .atomic)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? data.write(to: folder.appendingPathComponent(sessionId + ".json"), options: .atomic)
     }
 
     static func delete(key: String, sessionId: String) {

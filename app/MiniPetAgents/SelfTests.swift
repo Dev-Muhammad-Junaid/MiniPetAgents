@@ -158,6 +158,7 @@ enum FeatureSelfTest {
     static func run() -> Never {
         setvbuf(stdout, nil, _IONBF, 0)
         print("")
+        let before = Belongings()
         spritePacks()
         hitGeometry()
         walking()
@@ -170,12 +171,38 @@ enum FeatureSelfTest {
         AdapterSelfTest.run(expect: expect, section: section)
         SessionSelfTest.run(expect: expect, section: section)
         NotchSelfTest.run(expect: expect, section: section)
+        section("your own things")
+        let changed = before.changes(since: Belongings())
+        expect(changed.isEmpty, "the checks leave your settings and chats as they were (changed: \(changed.joined(separator: ", ")))")
+        before.putBack()
         print("")
         print(failures == 0
               ? "All \(checks) feature checks passed."
               : "\(failures) of \(checks) feature checks failed.")
         fflush(stdout)
         exit(failures == 0 ? 0 : 1)
+    }
+
+    /// What belongs to whoever runs this: the settings, and the names of the
+    /// files in the app's folder. No check may change either.
+    private struct Belongings {
+        private let app = Bundle.main.bundleIdentifier ?? ""
+        private let settings: [String: Any], files: Set<String>
+
+        init() {
+            settings = UserDefaults.standard.persistentDomain(forName: app) ?? [:]
+            let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("MiniPetAgents")
+            files = Set((try? FileManager.default.subpathsOfDirectory(atPath: folder.path)) ?? [])
+        }
+
+        func changes(since later: Belongings) -> [String] {
+            let keys = Set(settings.keys).union(later.settings.keys).filter { settings[$0] as? NSObject != later.settings[$0] as? NSObject }
+            return keys.sorted() + files.symmetricDifference(later.files).sorted()
+        }
+
+        func putBack() {
+            if !changes(since: Belongings()).isEmpty { UserDefaults.standard.setPersistentDomain(settings, forName: app) }
+        }
     }
 
     // MARK: checks
@@ -306,6 +333,10 @@ enum FeatureSelfTest {
         expect(PetLibrary.preferredModel(for: slug) == "some-model", "model should round-trip")
         PetLibrary.setPreferredModel(nil, for: slug)
         expect(PetLibrary.preferredModel(for: slug) == nil, "clearing the model should stick")
+        PetLibrary.setPreferredProvider(.codex, for: slug)
+        PetLibrary.shared.rescan()
+        expect(PetLibrary.preferredProvider(for: slug) == .codex, "a pet whose folder is missing keeps its settings")
+        PetLibrary.setPreferredProvider(nil, for: slug)
 
         // Removed option values linger in UserDefaults from older builds —
         // `alwaysWalk` was a real MovementMode until it was dropped. Resolving

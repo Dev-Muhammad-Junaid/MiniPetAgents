@@ -418,7 +418,9 @@ final class NotchCommandCentre: NSObject {
 
     private func rememberFront() {
         guard !model.isDemo, let id = model.front?.id else { return }
-        UserDefaults.standard.set(id, forKey: Self.frontKey)
+        // Without the app around it this is a check or a film, and those leave
+        // your settings alone.
+        if controller != nil { UserDefaults.standard.set(id, forKey: Self.frontKey) }
         setNeedsRefresh()
     }
 
