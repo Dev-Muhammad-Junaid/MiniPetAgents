@@ -117,24 +117,32 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     // MARK: - Icon
 
-    /// The app's mark: a round head looking out from under the notch. Its eyes
+    /// The app's mark: Iris, the cat on the icon, as one flat shape. The eyes
     /// are holes, because the menu bar only looks at how opaque an image is and
     /// painted eyes would disappear.
     static func icon(needsYou: Bool) -> NSImage {
-        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
             NSColor.labelColor.set()
-            NSBezierPath(roundedRect: NSRect(x: 4, y: -3, width: 10, height: 9), xRadius: 2, yRadius: 2).fill()
-            NSBezierPath(ovalIn: NSRect(x: 3, y: 4.5, width: 12, height: 12)).fill()
+            NSBezierPath(ovalIn: NSRect(x: 1.2, y: 1.6, width: 15.6, height: 12.2)).fill()
+            for side in [-1.0, 1.0] {
+                let ear = NSBezierPath()
+                ear.move(to: NSPoint(x: 9 + side * 6.75, y: 8.6))
+                ear.line(to: NSPoint(x: 9 + side * 6.1, y: 15.4))
+                ear.line(to: NSPoint(x: 9 + side * 1.9, y: 12.4))
+                ear.close()
+                ear.lineJoinStyle = .round
+                ear.lineWidth = 1.6
+                ear.fill()
+                ear.stroke()
+            }
             let context = NSGraphicsContext.current
             context?.compositingOperation = .destinationOut
-            for x in [6.6, 9.9] {
-                NSBezierPath(roundedRect: NSRect(x: x, y: 8.3, width: 1.6, height: 4.4), xRadius: 0.8, yRadius: 0.8).fill()
-            }
+            for x in [5.3, 10.6] { NSBezierPath(ovalIn: NSRect(x: x, y: 5.4, width: 2.1, height: 4.4)).fill() }
             guard needsYou else { return true }
-            NSBezierPath(ovalIn: NSRect(x: 10.5, y: 0, width: 7.5, height: 7.5)).fill()
+            NSBezierPath(ovalIn: NSRect(x: 11.6, y: -1, width: 7, height: 7)).fill()
             context?.compositingOperation = .sourceOver
             NSColor(hex: PetStatus.needsYou.hex).set()
-            NSBezierPath(ovalIn: NSRect(x: 11.75, y: 1.25, width: 5, height: 5)).fill()
+            NSBezierPath(ovalIn: NSRect(x: 12.6, y: 0, width: 5, height: 5)).fill()
             return true
         }
         // A template follows the menu bar's own colour. The dot has a colour of

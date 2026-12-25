@@ -3,7 +3,7 @@
 #
 #     scripts/make-pets.sh              everything, about four minutes
 #     scripts/make-pets.sh iris         one pet
-#     scripts/make-pets.sh icon         the icon and the menu bar mark
+#     scripts/make-pets.sh icon         the app icon
 #     scripts/make-pets.sh family       the group picture in the README
 #
 # To change how a pet looks, edit scripts/pets/pets.metal. To change how it
@@ -11,11 +11,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PETS=app/MiniPetAgents/StarterPets
-ART=app/MiniPetAgents/Assets.xcassets
 ICON=app/MiniPetAgents/AppIcon.icon
 WORK=$(mktemp -d)
 trap 'rm -rf "${WORK:?}"' EXIT
-for tool in studio menubar; do swiftc -O "scripts/pets/$tool.swift" -o "$WORK/$tool"; done
+swiftc -O scripts/pets/studio.swift -o "$WORK/studio"
 studio() { "$WORK/studio" scripts/pets/pets.metal "$@"; }
 
 pet() {
@@ -40,7 +39,6 @@ app_icon() {
         # shellcheck disable=SC2086 — the settings are separate words
         studio shot "$ICON/Assets/$name.png" 1024 96 "${look[@]}" $settings
     done
-    "$WORK/menubar" "$ART/MenuBarIcon.imageset"
 }
 
 case "${1:-everything}" in

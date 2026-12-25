@@ -38,18 +38,35 @@ struct ProviderGlyph: Shape {
     }
 }
 
-/// Our own mark in one line: a round head with two eyes.
+/// Our own mark in one line: the head of Iris, the cat in the menu bar.
 struct PetMark: View {
     var size: CGFloat = 15
 
+    private struct Head: Shape {
+        func path(in rect: CGRect) -> Path {
+            func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                CGPoint(x: rect.minX + x / 24 * rect.width, y: rect.minY + y / 24 * rect.height)
+            }
+            var p = Path()
+            p.move(to: at(4.2, 3.4))
+            p.addLine(to: at(9.2, 6.7))
+            p.addQuadCurve(to: at(14.8, 6.7), control: at(12, 6.0))
+            p.addLine(to: at(19.8, 3.4))
+            p.addCurve(to: at(12, 21), control1: at(24.4, 13.4), control2: at(20.4, 21))
+            p.addCurve(to: at(4.2, 3.4), control1: at(3.6, 21), control2: at(-0.4, 13.4))
+            p.closeSubpath()
+            return p
+        }
+    }
+
     var body: some View {
-        Circle().strokeBorder(style: StrokeStyle(lineWidth: size * 0.093))
+        Head().stroke(style: StrokeStyle(lineWidth: size * 0.093, lineCap: .round, lineJoin: .round))
             .overlay {
                 HStack(spacing: size * 0.17) {
                     Capsule(style: .circular).frame(width: size * 0.12, height: size * 0.23)
                     Capsule(style: .circular).frame(width: size * 0.12, height: size * 0.23)
                 }
-                .offset(y: -size * 0.02)
+                .offset(y: size * 0.06)
             }
             .frame(width: size, height: size)
             .accessibilityHidden(true)
