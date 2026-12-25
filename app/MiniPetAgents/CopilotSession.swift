@@ -3,7 +3,7 @@ import Foundation
 final class CopilotSession: OneShotSession {
     /// Naming the conversation keeps it this pet's own. "--continue" picks up
     /// whichever ran last, which may be another pet's, or the user's.
-    private let conversationId = UUID().uuidString.lowercased()
+    private let newId = UUID().uuidString.lowercased()
 
     convenience init() { self.init(.copilot) }
 
@@ -14,7 +14,7 @@ final class CopilotSession: OneShotSession {
         case .edits: ["--allow-tool=write"]
         case .full:  ["--allow-all"]
         }
-        return ["-p", message, "--resume=\(conversationId)", "--output-format", "json"] + allowed + (model.map { ["--model", $0] } ?? [])
+        return ["-p", message, "--resume=\(resumeId ?? newId)", "--output-format", "json"] + allowed + (model.map { ["--model", $0] } ?? [])
     }
 
     override func parseLine(_ line: String) {
@@ -36,6 +36,7 @@ final class CopilotSession: OneShotSession {
 
         switch type {
         case "assistant.message":
+            resumeId = resumeId ?? newId
             let content = data["content"] as? String ?? ""
             if !content.isEmpty {
                 history.append(AgentMessage(role: .assistant, text: content))

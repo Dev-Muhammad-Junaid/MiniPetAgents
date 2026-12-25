@@ -310,6 +310,13 @@ struct TurnUsage: Equatable, Codable {
         return TurnUsage(inputTokens: inputTokens, outputTokens: outputTokens, costUSD: costUSD)
     }
 
+    static func + (new: TurnUsage, old: TurnUsage?) -> TurnUsage {
+        guard let old else { return new }
+        func sum<N: AdditiveArithmetic>(_ a: N?, _ b: N?) -> N? { a.map { $0 + (b ?? .zero) } ?? b }
+        return TurnUsage(inputTokens: sum(new.inputTokens, old.inputTokens), outputTokens: sum(new.outputTokens, old.outputTokens),
+                         costUSD: sum(new.costUSD, old.costUSD))
+    }
+
     var tokens: Int? {
         inputTokens == nil && outputTokens == nil ? nil : (inputTokens ?? 0) + (outputTokens ?? 0)
     }
@@ -520,8 +527,19 @@ class AgentSession {
     /// It stopped waiting, so the question should disappear.
     var onPermissionWithdrawn: ((String) -> Void)?
 
+    /// The agent's own name for this conversation, to go on with it later.
+    /// Without one it knows nothing of what was said.
+    var resumeId: String? { didSet { if resumeId == nil { spent = 0 } } }
+    /// What the conversation has cost so far, as far as that is known.
+    var spent: Double? = 0
+    /// It holds something that would be lost if it left, such as what you
+    /// allowed for this chat.
+    var staysOn = false
+    /// It no longer has the conversation, and is about to begin a new one.
+    private var startsOver = false
+
     var process: AgentProcess?
-    private(set) var path = ""
+    var path = ""
     private var log: [String] = []
     private var isEnded = false
 
@@ -531,12 +549,17 @@ class AgentSession {
 
     func start() {
         ShellEnvironment.resolve { [weak self] _ in
-            guard let self, !self.isEnded else { return }
-            guard let path = ShellEnvironment.find(self.provider.binaryCandidates) else {
-                return self.fail("\(self.provider.displayName) was not found on this Mac.\n\n\(self.provider.installInstructions)")
+            // Never at once, or it could fail before the message is on its way.
+            DispatchQueue.main.async {
+                guard let self, !self.isEnded else { return }
+                guard let path = ShellEnvironment.find(self.provider.binaryCandidates) else {
+                    self.fail("\(self.provider.displayName) was not found on this Mac.\n\n\(self.provider.installInstructions)")
+                    self.onProcessExit?()
+                    return
+                }
+                self.path = path
+                self.found()
             }
-            self.path = path
-            self.found()
         }
     }
 
@@ -575,13 +598,46 @@ class AgentSession {
 
     /// The tool has exited, though most stay for the next message.
     func ended(_ status: Int32) {
-        isRunning = false
         if isBusy, let lastWords { fail(lastWords) }
+        guard !startsOver else { return }
+        isRunning = false
         isBusy = false
         onProcessExit?()
     }
 
+    /// Ask the last question again, of an agent that starts afresh.
+    func again() {}
+
+    /// Whether it can leave until the next message. It would come back knowing
+    /// what was said, but not with what it left running.
+    var mayLeave: Bool {
+        guard let process else { return false }
+        return !isBusy && !staysOn && process.isQuiet && !process.leftSomethingRunning
+    }
+
     // MARK: What a subclass uses
+
+    /// What was said before, for an agent that has no memory of it: it lost the
+    /// conversation, or works in another folder now.
+    var recap: String {
+        guard resumeId == nil else { return "" }
+        var said: [String] = [], room = 12_000
+        for message in history.dropLast().reversed() where message.role == .user || message.role == .assistant {
+            let line = (message.role == .user ? "Me: " : "You: ") + message.text
+            room -= line.count
+            guard room > 0 else { break }
+            said.insert(line, at: 0)
+        }
+        return said.isEmpty ? "" : "For your memory, this is what we said before:\n\n\(said.joined(separator: "\n\n"))\n\nMy message now:\n\n"
+    }
+
+    /// Agents report what the whole conversation has cost. This is what the
+    /// last message added to it.
+    func added(to total: Double?) -> Double? {
+        guard let total else { return nil }
+        defer { spent = total }
+        return spent.flatMap { total > $0 ? total - $0 : nil }
+    }
 
     /// Starts the tool. If it won't start, the pet says why.
     @discardableResult
@@ -589,21 +645,27 @@ class AgentSession {
         let new = AgentProcess(path, arguments, in: folder, environment: ShellEnvironment.processEnvironment().merging(environment) { $1 },
                                takesInput: takesInput)
         process?.forget()
-        log = []
+        (log, startsOver) = ([], false)
         new.onLine = { [weak self] in self?.parseLine($0) }
         new.onLog = { [weak self] line in
             self?.log.append(String(line.prefix(300)))
             if let extra = self?.log.count, extra > 8 { self?.log.removeFirst() }
         }
         new.onEnd = { [weak self] status in
-            self?.process = nil
-            self?.ended(status)
+            guard let self else { return }
+            self.process = nil
+            self.ended(status)
+            guard self.startsOver else { return }
+            self.startsOver = false
+            self.again()
         }
         do { try new.start() } catch {
-            isBusy = false
+            (isRunning, isBusy) = (false, false)
             let isGone = !FileManager.default.fileExists(atPath: folder.path)
             fail(isGone ? "The folder \(folder.path) is gone. Give this pet another one in Settings."
                         : "\(provider.displayName) could not be started: \(error.localizedDescription)")
+            // The next message tries again from the beginning.
+            onProcessExit?()
             return false
         }
         process = new
@@ -616,20 +678,42 @@ class AgentSession {
     /// It went wrong. Only for what the agent calls a failure: a reply that
     /// merely mentions signing in is not a sign-in problem.
     func fail(_ text: String) {
-        let text = looksLikeAuthFailure(text) ? provider.notSignedInMessage : text
+        guard !startsOver else { return }
+        if resumeId != nil, isBusy, Self.meansForgotten(text) {
+            (resumeId, startsOver) = (nil, true)
+            return
+        }
+        let text = looksLikeAuthFailure(text) ? provider.notSignedInMessage
+            : Self.isAboutModel(text) ? "\(provider.displayName) can't use \(model ?? "the model it chose"). Choose another one in this pet's settings, or update \(provider.displayName).\n\n\(text)"
+            : text
         history.append(AgentMessage(role: .error, text: text))
         onError?(text)
     }
 
     func finish() {
-        guard isBusy else { return }
+        guard isBusy, !startsOver else { return }
         isBusy = false
         onTurnComplete?()
+    }
+
+    /// "The requested model is not supported", "model: claude-x not found"
+    static func isAboutModel(_ text: String) -> Bool {
+        text.range(of: "\\bmodel\\b.{0,60}\\b(not (supported|found|available|exist)|doesn't exist|unavailable)\\b", options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// "No conversation found with session ID", "no rollout found for thread id"
+    static func meansForgotten(_ text: String) -> Bool {
+        let thing = "(conversation|session|chat|thread|rollout)"
+        return text.range(of: "\\b(no|unknown|invalid)\\b( saved)? \(thing)\\b|\\b\(thing)\\b.{0,80}\\b(not found|not exist|doesn't exist|expired)\\b",
+                          options: [.regularExpression, .caseInsensitive]) != nil
     }
 }
 
 /// An agent whose tool answers one message and then exits.
 class OneShotSession: AgentSession {
+    /// The last message, with what was attached to it.
+    private var question = ""
+
     func arguments(for message: String) -> [String] { [message] }
 
     /// These only take words, so a text file goes along in full, and a picture
@@ -642,8 +726,11 @@ class OneShotSession: AgentSession {
             if case .text(let content) = file.kind { return "[\(file.filename)]\n\(content)\n\n" }
             return "[Image: \(file.filename)]\n"
         }
-        launch(arguments(for: files.joined() + message))
+        question = files.joined() + message
+        again()
     }
+
+    override func again() { if isBusy { launch(arguments(for: recap + question)) } }
 
     /// The tool warns about all sorts of things in its log, so that only counts
     /// when there was no answer.

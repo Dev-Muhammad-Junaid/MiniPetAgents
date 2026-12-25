@@ -131,10 +131,11 @@ final class ActivityStore {
         mutate(id) { $0.usageNote = note }
     }
 
+    /// Added to what the turn has used already, since an agent may come back to it.
     func noteUsage(_ usage: TurnUsage, for id: UUID) {
         mutate(id) {
-            $0.usage = usage
-            $0.usageNote = usage.note?.trimmingCharacters(in: .whitespaces)
+            $0.usage = usage + $0.usage
+            $0.usageNote = $0.usage?.note?.trimmingCharacters(in: .whitespaces)
         }
     }
 

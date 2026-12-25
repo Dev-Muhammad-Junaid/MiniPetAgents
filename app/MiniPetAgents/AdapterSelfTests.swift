@@ -38,6 +38,8 @@ enum AdapterSelfTest {
         expect(ends == 1 && !copilot.isBusy, "Copilot finishes once, at the end")
         feed(copilot.parseLine, [["type": "session.error", "data": ["message": "No quota"]]])
         expect(errors == ["No quota"], "Copilot's errors are shown")
+        feed(copilot.parseLine, [["type": "session.error", "data": ["message": "CAPIError: 400 The requested model is not supported."]]])
+        expect(errors.last?.hasPrefix("Copilot can't use the model it chose. Choose another one") == true, "and one about its model says what to do")
 
         let codex = CodexSession()
         var paths: [String] = []
@@ -66,14 +68,86 @@ enum AdapterSelfTest {
 
         section("one message at a time")
         quickMessages(expect)
+        section("going on with a chat")
+        memory(expect)
+    }
+
+    private static func wait(_ seconds: TimeInterval, until done: () -> Bool = { false }) {
+        let end = Date(timeIntervalSinceNow: seconds)
+        while !done(), Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+    }
+
+    private static func memory(_ expect: (Bool, String) -> Void) {
+        let old = #"[{"role":"user","text":"hi"}]"#, new = SavedChat(messages: [AgentMessage(role: .user, text: "hi")], agentId: "a", folder: "/b", spent: 0.5)
+        expect(SavedChat.read(Data(old.utf8))?.messages.first?.text == "hi", "chats from before are still read")
+        let back = (try? JSONEncoder().encode(new)).flatMap(SavedChat.read)
+        expect(back?.agentId == "a" && back?.folder == "/b" && back?.spent == 0.5 && back?.messages.count == 1, "a chat is saved with the agent's own name for it")
+
+        // Knows nothing of its old chat, and says so the way Claude does.
+        final class Forgetful: OneShotSession {
+            var heard: [String] = []
+            override func arguments(for message: String) -> [String] {
+                heard.append(message)
+                return ["-c", resumeId == nil ? "echo hello" : "echo 'No conversation found with session ID: 1' >&2; exit 1"]
+            }
+            override func parseLine(_ line: String) { history.append(AgentMessage(role: .assistant, text: line)) }
+        }
+        let agent = Forgetful(.claude)
+        var errors: [String] = [], ends = 0
+        agent.onError = { errors.append($0) }
+        agent.onTurnComplete = { ends += 1 }
+        (agent.path, agent.isRunning, agent.workingDirectory) = ("/bin/sh", true, FileManager.default.temporaryDirectory)
+        agent.history = [AgentMessage(role: .user, text: "first"), AgentMessage(role: .toolUse, text: "Bash: ls"), AgentMessage(role: .assistant, text: "answer")]
+        agent.resumeId = "1"
+        agent.send(message: "next")
+        wait(3) { ends > 0 }
+        expect(agent.heard.first == "next", "an agent that knows the chat is only sent the new message")
+        let told = agent.heard.last ?? ""
+        expect(agent.heard.count == 2 && errors.isEmpty && ends == 1, "one that has lost it is asked again, without a word about it")
+        expect(told.contains("Me: first") && told.contains("You: answer") && told.hasSuffix("next") && !told.contains("Bash"), "and told what was said before")
+        expect(agent.history.map(\.text) == ["first", "Bash: ls", "answer", "next", "hello"], "which the transcript leaves out")
+        for text in ["no rollout found for thread id 1", "Session not found: 1", "Chat 1 does not exist"] { expect(AgentSession.meansForgotten(text), "understands \"\(text)\"") }
+        expect(!["Model not found", "No space left on device", "You are out of credits for this session"].contains(where: AgentSession.meansForgotten), "and other problems are not mistaken for it")
+
+        let claude = ClaudeSession()
+        var costs: [Double?] = []
+        claude.onUsage = { costs.append($0.costUSD.map { ($0 * 100).rounded() / 100 }) }
+        func result(_ total: Double) -> [String: Any] { ["type": "result", "result": "ok", "usage": ["input_tokens": 1, "output_tokens": 1], "total_cost_usd": total] }
+        feed(claude.parseLine, [result(0.10), result(0.25)])
+        (claude.resumeId, claude.spent) = ("1", nil)
+        feed(claude.parseLine, [result(0.40), result(0.45)])
+        expect(costs == [0.10, 0.15, nil, 0.05], "Claude's running total is not booked again with every message")
+
+        let server = AgentProcess("/bin/sh", ["-c", "sleep 9 & echo a; read x; sleep 9 & echo b; read x"], in: FileManager.default.temporaryDirectory, environment: [:], takesInput: true)
+        var lines: [String] = []
+        server.onLine = { lines.append($0) }
+        try? server.start()
+        wait(3) { lines.count == 1 }
+        server.noteHelpers()
+        let before = server.leftSomethingRunning
+        server.write([:])
+        wait(3) { lines.count == 2 }
+        expect(!before && server.leftSomethingRunning, "a server the agent was asked for is told from its own helpers")
+        server.stop()
+
+        ActivityStore.shared.isolated {
+            let idle = SlowAgent(.claude), pet = PetConversation(slug: "self-test", session: idle), patience = PetConversation.patience
+            PetConversation.patience = 0.2
+            defer { PetConversation.patience = patience }
+            idle.isRunning = true
+            pet.send("one")
+            wait(0.4)
+            expect(pet.session != nil, "an agent stays while it works")
+            idle.isBusy = false
+            idle.onTurnComplete?()
+            wait(0.4)
+            expect(pet.session == nil && !idle.isRunning && pet.status == .done, "and leaves after a while, to free its memory")
+            pet.reset()
+        }
     }
 
     /// A real program stands in for the agent.
     private static func running(_ expect: (Bool, String) -> Void) {
-        func wait(_ seconds: TimeInterval, until done: () -> Bool = { false }) {
-            let end = Date(timeIntervalSinceNow: seconds)
-            while !done(), Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
-        }
         func shell(_ script: String, takesInput: Bool = false) -> AgentProcess {
             AgentProcess("/bin/sh", ["-c", script], in: FileManager.default.temporaryDirectory, environment: [:], takesInput: takesInput)
         }
@@ -166,6 +240,7 @@ enum AdapterSelfTest {
 /// Answers like the real ones do, but takes its time to start.
 private final class SlowAgent: AgentSession {
     var heard: [String] = []
+    override var mayLeave: Bool { !isBusy }
 
     override func start() {}
     override func send(message: String, attachments: [ChatAttachment] = []) {

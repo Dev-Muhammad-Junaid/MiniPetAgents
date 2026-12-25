@@ -32,6 +32,7 @@ final class AgentProcess {
     private let input = Pipe(), output = Pipe(), log = Pipe()
     private let writing = DispatchQueue(label: "agent.input")
     private var open = 2, hasExited = false, isOver = false
+    private var lastHeard = Date(), helpers: Set<pid_t>?
 
     init(_ path: String, _ arguments: [String], in folder: URL, environment: [String: String], takesInput: Bool = false) {
         process.executableURL = URL(fileURLWithPath: path)
@@ -88,6 +89,23 @@ final class AgentProcess {
         onEnd = { _ in withExtendedLifetime(self) {} }
     }
 
+    // MARK: Is it still at work?
+
+    /// It has said nothing for a minute.
+    var isQuiet: Bool { Date().timeIntervalSince(lastHeard) > 60 }
+
+    /// Remember the helpers it starts with, such as its MCP servers.
+    func noteHelpers() { if helpers == nil { helpers = children } }
+
+    /// Something it started later still runs, such as a server it was asked for.
+    var leftSomethingRunning: Bool { !children.isSubset(of: helpers ?? []) }
+
+    private var children: Set<pid_t> {
+        var list = [pid_t](repeating: 0, count: 512)
+        proc_listchildpids(process.processIdentifier, &list, Int32(list.count * MemoryLayout<pid_t>.size))
+        return Set(list.filter { $0 > 0 })
+    }
+
     private func read(_ pipe: Pipe, _ listener: @escaping (AgentProcess) -> ((String) -> Void)?) {
         let cutter = LineCutter()
         pipe.fileHandleForReading.readabilityHandler = { [weak self] file in
@@ -102,6 +120,7 @@ final class AgentProcess {
             guard isEnd || !lines.isEmpty else { return }
             DispatchQueue.main.async {
                 guard let self else { return }
+                self.lastHeard = Date()
                 for line in lines where !self.isOver { listener(self)?(line) }
                 guard isEnd else { return }
                 self.open -= 1

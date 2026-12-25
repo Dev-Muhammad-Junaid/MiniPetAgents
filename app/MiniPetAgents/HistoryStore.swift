@@ -9,6 +9,22 @@ struct ChatSession {
     let messageCount: Int
 }
 
+/// A chat as it is kept on this Mac.
+struct SavedChat: Codable {
+    var messages: [AgentMessage] = []
+    /// The agent's own name for it, where it took place, and what it has cost.
+    var agentId: String?
+    var folder: String?
+    var spent: Double?
+
+    /// Before the agent's own name was kept, a file was only the messages.
+    static func read(_ data: Data) -> SavedChat? {
+        let decoder = JSONDecoder()
+        return (try? decoder.decode(SavedChat.self, from: data))
+            ?? (try? decoder.decode([AgentMessage].self, from: data)).map { SavedChat(messages: $0) }
+    }
+}
+
 // MARK: - Store
 
 enum HistoryStore {
@@ -32,24 +48,14 @@ enum HistoryStore {
 
     // MARK: Load / save
 
-    static func load(key: String, sessionId: String) -> [AgentMessage] {
+    static func load(key: String, sessionId: String) -> SavedChat {
         let url = dir(for: key).appendingPathComponent(sessionId + ".json")
-        guard let data = try? Data(contentsOf: url),
-              let msgs = try? JSONDecoder().decode([AgentMessage].self, from: data)
-        else { return [] }
-        return msgs
+        return (try? Data(contentsOf: url)).flatMap(SavedChat.read) ?? SavedChat()
     }
 
-    /// Loads the most-recently modified session, for backward-compat on first launch.
-    static func loadLatest(key: String) -> (id: String, messages: [AgentMessage])? {
-        guard let latest = listSessions(key: key).first else { return nil }
-        let msgs = load(key: key, sessionId: latest.id)
-        return (latest.id, msgs)
-    }
-
-    static func save(key: String, sessionId: String, messages: [AgentMessage]) {
+    static func save(key: String, sessionId: String, _ chat: SavedChat) {
         let folder = dir(for: key)
-        guard let data = try? JSONEncoder().encode(messages) else { return }
+        guard let data = try? JSONEncoder().encode(chat) else { return }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? data.write(to: folder.appendingPathComponent(sessionId + ".json"), options: .atomic)
     }
@@ -74,9 +80,7 @@ enum HistoryStore {
                 let id = url.deletingPathExtension().lastPathComponent
                 let attrs = try? url.resourceValues(forKeys: [.contentModificationDateKey])
                 let date = attrs?.contentModificationDate ?? Date.distantPast
-                guard let data = try? Data(contentsOf: url),
-                      let msgs = try? JSONDecoder().decode([AgentMessage].self, from: data)
-                else { return nil }
+                guard let msgs = (try? Data(contentsOf: url)).flatMap(SavedChat.read)?.messages else { return nil }
                 let preview = msgs.first(where: { $0.role == .user })?.text
                     .prefix(60).description ?? "Empty session"
                 return ChatSession(id: id, date: date, preview: preview,

@@ -107,6 +107,26 @@ enum ACPSelfTest {
         s.reply(["stopReason": "end_turn"])
         expect(s.usage?.costUSD == 0.5, "the agent's running total is not counted twice")
 
+        section("going on with a chat in it")
+        let later = Stage(in: folder, opens: false)
+        later.agent.history = [AgentMessage(role: .user, text: "first"), AgentMessage(role: .assistant, text: "answer")]
+        later.agent.resumeId = "old"
+        later.agent.send(message: "next")
+        later.reply(["agentCapabilities": ["loadSession": true, "sessionCapabilities": ["resume": Fields()]]])
+        expect(later.methods.last == "session/resume" && (later.sent.last?["params"] as? Fields)?["sessionId"] as? String == "old", "it asks for the chat by name")
+        later.reply(["configOptions": [Fields]()])
+        func prompt(_ stage: Stage) -> String { (((stage.sent.last?["params"] as? Fields)?["prompt"] as? [Fields])?.last?["text"] as? String) ?? "" }
+        expect(prompt(later) == "next" && later.agent.resumeId == "old", "and goes on where it was")
+        let lost = Stage(in: folder, opens: false)
+        lost.agent.history = later.agent.history.dropLast()
+        lost.agent.resumeId = "old"
+        lost.agent.send(message: "next")
+        lost.reply(["agentCapabilities": ["loadSession": true]])
+        expect(lost.methods.last == "session/load", "an agent that can only replay a chat does that")
+        lost.reply([:], error: ["code": -32002, "message": "Session not found: old"])
+        lost.reply(["sessionId": "new"])
+        expect(prompt(lost).contains("You: answer") && lost.agent.resumeId == "new" && lost.errors.isEmpty, "one that has lost it is told what was said")
+
         section("asking through it")
         let q = Stage(in: folder)
         q.agent.send(message: "go")
@@ -183,7 +203,7 @@ enum ACPSelfTest {
         model.agent.model = "best"
         model.open()
         model.reply([:], error: ["code": -32602, "message": "Invalid params"])
-        expect(model.errors.first?.contains("no model called best") == true, "a model that doesn't exist is named")
+        expect(model.errors.first?.hasPrefix("OpenCode can't use best. Choose another one") == true, "a model that doesn't exist is named")
     }
 
     // MARK: The real ones

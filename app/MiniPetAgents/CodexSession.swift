@@ -1,23 +1,20 @@
 import Foundation
 
 final class CodexSession: OneShotSession {
-    /// Naming the conversation keeps it this pet's own. "resume --last" picks up
-    /// whichever ran last, which may be another pet's.
-    private var threadId: String?
-
     convenience init() { self.init(.codex) }
 
     /// `codex exec resume` knows fewer flags than `codex exec`, and stops at one
     /// it doesn't know. Both take the sandbox as a setting, so that is how it is
     /// given. The message comes after "--", or one that starts with a dash would
-    /// be read as a flag.
+    /// be read as a flag. Naming the conversation keeps it this pet's own:
+    /// "resume --last" picks up whichever ran last, which may be another pet's.
     override func arguments(for message: String) -> [String] {
         let sandbox = switch access {
         case .ask:   "read-only"
         case .edits: "workspace-write"
         case .full:  "danger-full-access"
         }
-        return ["exec"] + (threadId.map { ["resume", $0] } ?? [])
+        return ["exec"] + (resumeId.map { ["resume", $0] } ?? [])
             + ["--json", "--skip-git-repo-check", "-c", "sandbox_mode=\"\(sandbox)\""]
             + (model.map { ["--model", $0] } ?? []) + ["--", message]
     }
@@ -31,7 +28,7 @@ final class CodexSession: OneShotSession {
         switch type {
         case "thread.started":
             if let tid = json["thread_id"] as? String, !tid.isEmpty {
-                threadId = tid
+                resumeId = tid
             }
 
         case "item.started":

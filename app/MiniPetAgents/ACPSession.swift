@@ -27,7 +27,7 @@ final class ACPSession: AgentSession {
     private var calls: [String: Fields] = [:], begun: Set<String> = [], over: Set<String> = []
     private var questions: [String: (id: Any, options: [Fields], rule: String, call: String)] = [:]
     private var allowed: Set<String> = []
-    private var cost = 0.0, costBefore = 0.0
+    private var total: Double?
 
     // MARK: Starting
 
@@ -61,14 +61,25 @@ final class ACPSession: AgentSession {
         ask("initialize", ["protocolVersion": 1,
                            "clientCapabilities": ["fs": ["readTextFile": false, "writeTextFile": false], "terminal": false],
                            "clientInfo": ["name": "mini-pet-agents", "title": "Mini Pet Agents", "version": version]]) { me, can in
-            let prompt = (can["agentCapabilities"] as? Fields)?["promptCapabilities"] as? Fields
-            me.takesPictures = prompt?["image"] as? Bool ?? false
-            me.ask("session/new", ["cwd": me.folder.path, "mcpServers": [Fields]()]) { $0.opened($1) }
+            let able = can["agentCapabilities"] as? Fields ?? [:]
+            me.takesPictures = (able["promptCapabilities"] as? Fields)?["image"] as? Bool ?? false
+            let way = (able["sessionCapabilities"] as? Fields)?["resume"] != nil ? "session/resume" : able["loadSession"] as? Bool == true ? "session/load" : nil
+            let place: Fields = ["cwd": me.folder.path, "mcpServers": [Fields]()]
+            guard let old = me.resumeId, let way else { return me.begin(in: place) }
+            me.ask(way, place.merging(["sessionId": old]) { $1 }, orElse: { me, _ in me.begin(in: place) }) { me, answer in
+                me.opened(answer, as: old)
+            }
         }
     }
 
-    private func opened(_ answer: Fields) {
-        conversation = answer["sessionId"] as? String
+    private func begin(in place: Fields) {
+        resumeId = nil
+        ask("session/new", place) { me, answer in me.opened(answer, as: answer["sessionId"] as? String) }
+    }
+
+    private func opened(_ answer: Fields, as name: String?) {
+        conversation = name
+        process?.noteHelpers()
         var steps: [(method: String, params: Fields, problem: String)] = []
         // It may have been left in a mode that doesn't ask. What needs no asking
         // is decided here, the same way for every agent.
@@ -81,7 +92,7 @@ final class ACPSession: AgentSession {
             let isListed = listed.contains { $0["modelId"] as? String == model }
             steps.append((isListed ? "session/set_model" : "session/set_config_option",
                           isListed ? ["modelId": model] : ["configId": "model", "value": model],
-                          "\(provider.displayName) has no model called \(model). Choose another one in this pet's settings."))
+                          "Model \(model) not found"))
         }
         prepare(steps[...])
     }
@@ -132,15 +143,17 @@ final class ACPSession: AgentSession {
 
     private func sendQueued() {
         guard isOpen, turn == nil, let message = queued else { return }
-        (queued, reply, replyId, costBefore) = (nil, "", nil, cost)
+        (queued, reply, replyId, total) = (nil, "", nil, nil)
         (calls, begun, over) = ([:], [], [])
+        let words = recap + message.text
+        resumeId = conversation
         let blocks = message.files.map { file -> Fields in
             switch file.kind {
             case .image(_, let png) where takesPictures: return ["type": "image", "mimeType": "image/png", "data": png.base64EncodedString()]
             case .image: return ["type": "text", "text": "[Image: \(file.filename)]"]
             case .text(let content): return ["type": "text", "text": "[\(file.filename)]\n\(content)"]
             }
-        } + [["type": "text", "text": message.text]]
+        } + [["type": "text", "text": words]]
         turn = ask("session/prompt", ["sessionId": conversation ?? "", "prompt": blocks], orElse: { $0.answered([:], problem: $1) }) { $0.answered($1) }
     }
 
@@ -157,9 +170,9 @@ final class ACPSession: AgentSession {
         case "refusal"?:             fail("\(name) declined to go on with this.")
         default: break
         }
-        let usage = answer["usage"] as? Fields, spent = cost - costBefore
+        let usage = answer["usage"] as? Fields
         if let used = TurnUsage.reported(inputTokens: usage?["inputTokens"] as? Int, outputTokens: usage?["outputTokens"] as? Int,
-                                         costUSD: spent > 0 ? spent : nil) {
+                                         costUSD: added(to: total)) {
             onUsage?(used)
         }
         finish()
@@ -240,7 +253,7 @@ final class ACPSession: AgentSession {
         case "available_commands_update"?:
             onProviderCommands?((update["availableCommands"] as? [Fields] ?? []).compactMap { $0["name"] as? String })
         case "usage_update"?:
-            cost = ((update["cost"] as? Fields)?["amount"] as? NSNumber)?.doubleValue ?? cost
+            total = ((update["cost"] as? Fields)?["amount"] as? NSNumber)?.doubleValue ?? total
         default:
             break
         }
@@ -329,6 +342,7 @@ final class ACPSession: AgentSession {
         // to a file is only shown with the second question, so that one stays.
         if request.tool != "Edit" { allowed.insert(asked.call + asked.rule) }
         guard case .allowForChat = decision else { return }
+        staysOn = true
         allowed.insert(asked.rule)
         for (name, other) in questions where other.rule == asked.rule {
             questions[name] = nil

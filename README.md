@@ -26,6 +26,7 @@ when it needs you, and jumps for joy when it is done.
 | **Answer from the notch** | Allow or refuse a command, approve a plan or answer a question without finding the right window. Optional, and off until you turn it on. |
 | **Chat with any agent** | Claude Code, Codex, Cursor, Gemini, Copilot and OpenCode, each through the command line tool you already have. |
 | **Ask first by default** | Each pet can ask before acting, edit files freely, or have full access. You choose per pet. Codex, Cursor and Copilot can't ask from here, so they only look until you allow more. |
+| **Chats go on** | Quit the app or restart your Mac, and every chat continues where it was. An agent with nothing to do leaves after ten minutes, which frees hundreds of megabytes. |
 | **Activity** | What ran, how long it took and what it cost, across all of them. |
 | **Out of the way** | Closed, it is just your notch, and clicks go straight through. |
 
@@ -125,7 +126,7 @@ The app never reads your passwords or keys.
 ```bash
 APP="path/to/Mini Pet Agents.app/Contents/MacOS/Mini Pet Agents"
 "$APP" --self-test-features    # everything that needs no account
-"$APP" --self-test-agents      # one real message to each agent you have
+"$APP" --self-test-agents      # does each agent you have answer, and remember?
 "$APP" --self-test-approvals   # do they ask, and is the answer followed?
 "$APP" --self-test-sessions    # two real Claude sessions, answered by the app
 "$APP" --self-test-petdex      # finds, fetches and adds one real pet

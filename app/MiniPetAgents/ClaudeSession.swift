@@ -6,6 +6,8 @@ final class ClaudeSession: AgentSession {
     private var sawDelta = false
     /// A turn was cancelled and its closing `result` is still on the way.
     private var ignoreNextResult = false
+    /// The last message, with what was attached to it.
+    private var question: [[String: Any]] = []
 
     convenience init() { self.init(.claude) }
 
@@ -19,7 +21,18 @@ final class ClaudeSession: AgentSession {
         case .full:  args += ["--dangerously-skip-permissions"]
         }
         if let model { args += ["--model", model] }
+        if let resumeId { args += ["--resume", resumeId] }
         isRunning = launch(args, takesInput: true)
+    }
+
+    override func again() {
+        found()
+        if isBusy { ask() }
+    }
+
+    private func ask() {
+        let content = (recap.isEmpty ? [] : [["type": "text", "text": recap]]) + question
+        process?.write(["type": "user", "message": ["role": "user", "content": content] as [String: Any]])
     }
 
     override func send(message: String, attachments: [ChatAttachment] = []) {
@@ -27,19 +40,19 @@ final class ClaudeSession: AgentSession {
         isBusy = true
         sawDelta = false
         history.append(AgentMessage(role: .user, text: message))
-        let files = attachments.map { file -> [String: Any] in
+        question = attachments.map { file -> [String: Any] in
             switch file.kind {
             case .image(_, let png):
                 return ["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": png.base64EncodedString()]]
             case .text(let content):
                 return ["type": "text", "text": "[\(file.filename)]\n\(content)"]
             }
-        }
-        let content = files + [["type": "text", "text": message]]
-        process?.write(["type": "user", "message": ["role": "user", "content": content] as [String: Any]])
+        } + [["type": "text", "text": message]]
+        ask()
     }
 
     override func answer(_ request: PermissionRequest, _ decision: PermissionDecision) {
+        if case .allowForChat = decision { staysOn = true }
         process?.write(["type": "control_response",
                         "response": ["subtype": "success", "request_id": request.id, "response": request.reply(decision)] as [String: Any]])
     }
@@ -69,6 +82,8 @@ final class ClaudeSession: AgentSession {
         case "system":
             let subtype = json["subtype"] as? String ?? ""
             if subtype == "init" {
+                resumeId = json["session_id"] as? String ?? resumeId
+                process?.noteHelpers()
                 onSessionReady?()
                 // The init handshake lists every available slash command
                 // (built-in + custom + skills) for this version/session.
@@ -116,6 +131,8 @@ final class ClaudeSession: AgentSession {
                     } else if blockType == "tool_use" {
                         let toolName = block["name"] as? String ?? "Tool"
                         let input = block["input"] as? [String: Any] ?? [:]
+                        // It means to come back to these by itself.
+                        if ["ScheduleWakeup", "CronCreate", "Monitor"].contains(toolName) || input["run_in_background"] as? Bool == true { staysOn = true }
                         let summary = formatToolSummary(toolName: toolName, input: input)
                         history.append(AgentMessage(role: .toolUse, text: "\(toolName): \(summary)"))
                         onToolUse?(toolName, input)
@@ -168,13 +185,13 @@ final class ClaudeSession: AgentSession {
             let usage = json["usage"] as? [String: Any]
             if let spent = TurnUsage.reported(inputTokens: usage?["input_tokens"] as? Int,
                                           outputTokens: usage?["output_tokens"] as? Int,
-                                          costUSD: json["total_cost_usd"] as? Double) {
+                                          costUSD: added(to: json["total_cost_usd"] as? Double)) {
                 onUsage?(spent)
             }
-            // Also for a turn it began by itself, when something it had left
-            // running was done.
-            isBusy = false
-            onTurnComplete?()
+            // It may have begun this turn by itself, when something it had left
+            // running was done. That counts as well.
+            isBusy = true
+            finish()
 
         default:
             break

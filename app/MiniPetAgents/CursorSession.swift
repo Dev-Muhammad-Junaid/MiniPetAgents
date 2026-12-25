@@ -1,8 +1,6 @@
 import Foundation
 
 final class CursorSession: OneShotSession {
-    /// Every event carries it, and the next message continues with it.
-    private var chatId: String?
     /// Whether anything has been said since the last message was sent.
     private var hasSpoken = false
 
@@ -17,7 +15,7 @@ final class CursorSession: OneShotSession {
         case .edits: ["--force", "--sandbox", "enabled"]
         case .full:  ["--force"]
         }
-        return ["-p", "--output-format", "stream-json"] + allowed + (chatId.map { ["--resume", $0] } ?? [])
+        return ["-p", "--output-format", "stream-json"] + allowed + (resumeId.map { ["--resume", $0] } ?? [])
             + (model.map { ["--model", $0] } ?? []) + ["--", message]
     }
 
@@ -39,7 +37,7 @@ final class CursorSession: OneShotSession {
         }
 
         if let sid = json["session_id"] as? String, !sid.isEmpty {
-            chatId = sid
+            resumeId = sid
         }
 
         let type = json["type"] as? String ?? ""

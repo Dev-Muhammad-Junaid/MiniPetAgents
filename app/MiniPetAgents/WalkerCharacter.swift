@@ -1086,12 +1086,8 @@ class WalkerCharacter {
     /// then restart so the choice takes effect.
     @objc func promptForModel() {
         let known = resolvedProvider.knownModels
-        if let session = session {
-            session.listModels { [weak self] fetched in
-                self?.showModelPicker(models: Self.mergeModels(known, fetched))
-            }
-        } else {
-            showModelPicker(models: known)
+        resolvedProvider.createSession().listModels { [weak self] fetched in
+            self?.showModelPicker(models: Self.mergeModels(known, fetched))
         }
     }
 

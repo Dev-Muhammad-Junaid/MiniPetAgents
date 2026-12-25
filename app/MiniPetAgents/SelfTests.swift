@@ -15,7 +15,6 @@ import SwiftUI
 ///     "/Applications/Mini Pet Agents.app/Contents/MacOS/Mini Pet Agents" \
 ///         --self-test-agents [--only claude,codex]
 enum AgentSelfTest {
-    private static let probe = "Reply with exactly: PETOK"
     private static let marker = "PETOK"
 
     enum Outcome {
@@ -67,48 +66,42 @@ enum AgentSelfTest {
         fflush(stdout)
     }
 
-    /// Send one message and wait for the session to report the turn finished.
+    /// Asks it to remember a word, starts it again and asks for the word, as after
+    /// the app was closed. Then once more with a name it doesn't know, as when it
+    /// has thrown the chat away. (Copilot never says so, and charges by message.)
     private static func exercise(_ provider: AgentProvider, timeout: TimeInterval) -> Outcome {
         guard installedBinary(for: provider) != nil else {
             return .skipped("\(provider.binaryCandidates.joined(separator: "/")) not installed")
         }
 
-        let session = AgentSelfTest.session(provider)
-        var streamed = ""
-        var failure: String?
-        var finished = false
-
-        session.onText = { streamed += $0 }
-        session.onTurnComplete = { finished = true }
-        session.onError = { message in
-            if failure == nil { failure = message }
-            finished = true
-        }
-        session.onProcessExit = { finished = true }
-
-        session.start()
-        // start() spawns a process; persistent sessions aren't writable until
-        // it's up. Give it a moment rather than racing the spawn.
-        pump(until: { session.isRunning }, deadline: Date().addingTimeInterval(15))
-        guard session.isRunning else {
+        var history: [AgentMessage] = [], name: String?
+        /// Nil when the word came back.
+        func ask(_ message: String, as id: String?) -> Outcome? {
+            let session = AgentSelfTest.session(provider)
+            var streamed = "", failure: String?, finished = false
+            session.onText = { streamed += $0 }
+            session.onTurnComplete = { finished = true }
+            session.onError = { failure = failure ?? $0; finished = true }
+            session.onProcessExit = { finished = true }
+            (session.history, session.resumeId) = (history, id)
+            session.start()
+            pump(until: { session.isRunning || finished }, deadline: Date().addingTimeInterval(15))
+            session.send(message: message)
+            pump(until: { finished }, deadline: Date().addingTimeInterval(timeout))
+            (history, name) = (session.history, session.resumeId)
             session.terminate()
-            return .fail("session never reported running")
+            if let failure { return looksLikeAuthFailure(failure) ? .auth : .fail(oneLine(failure)) }
+            if !finished { return .fail("no turn-complete within \(Int(timeout))s") }
+            return streamed.contains(marker) ? nil : .fail("the reply was: \(oneLine(streamed))")
         }
 
-        session.send(message: probe)
-        pump(until: { finished }, deadline: Date().addingTimeInterval(timeout))
-        session.terminate()
-
-        if let failure = failure {
-            if looksLikeAuthFailure(failure) { return .auth }
-            return .fail(oneLine(failure))
-        }
-        if !finished { return .fail("no turn-complete within \(Int(timeout))s") }
-        if streamed.contains(marker) { return .pass("turn completed, reply parsed") }
-        if streamed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return .fail("turn completed but no text was parsed from the reply")
-        }
-        return .pass("turn completed, reply parsed (marker not echoed verbatim)")
+        if let problem = ask("Remember this word: \(marker). Reply with that word only.", as: nil) { return problem }
+        let first = name, again = "Which word was it? Reply with that word only."
+        if case .fail(let why)? = ask(again, as: first) { return .fail("does not remember after a restart: \(why)") }
+        guard first != nil, name == first else { return .fail("did not go on with the same chat") }
+        guard provider != .copilot else { return .pass("answers, and remembers after a restart") }
+        if case .fail(let why)? = ask(again, as: UUID().uuidString.lowercased()) { return .fail("does not cope with a lost chat: \(why)") }
+        return .pass("answers, remembers after a restart, and goes on with a chat it has lost")
     }
 
     /// Run the main loop until `condition` holds or we pass `deadline`. The

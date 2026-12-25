@@ -7,7 +7,7 @@ Cheapest first:
 | Level | Command | Covers |
 |---|---|---|
 | CLI contract | `./scripts/check-agents.py` | the arguments we pass are still accepted |
-| Session layer | `"…/Mini Pet Agents" --self-test-agents` | a real turn through the app's own session classes |
+| Session layer | `"…/Mini Pet Agents" --self-test-agents` | real turns through the app's own session classes: it answers, remembers after a restart, and copes with a chat it has lost |
 | Feature logic | `"…/Mini Pet Agents" --self-test-features` | the notch, sessions, what each agent prints, the live pets, walking, sprite packs, pets from petdex, preferences, damaged packs (over 300 checks) |
 | Approvals | `"…/Mini Pet Agents" --self-test-approvals` | Claude, Gemini and OpenCode, each asking first, editing freely and with full access, in empty folders of their own |
 | Outside sessions | `"…/Mini Pet Agents" --self-test-sessions` | two real Claude sessions with the plugin: one command allowed, one refused |
@@ -28,7 +28,7 @@ Legend: **[A]** automated · **[M]** manual · **[S]** in the smoke set.
 | ID | Case | Expected |
 |---|---|---|
 | P-01 **[A]** | Each CLI accepts our argv on every invocation path | `check-agents.py` all green |
-| P-02 **[A]** | One real turn per provider through the session layer | `--self-test-agents` all green |
+| P-02 **[A]** | Each agent answers, remembers after a restart, and goes on with a chat it has lost | `--self-test-agents` all green |
 | P-03 **[M][S]** | Click a pet, send "hi" | Reply streams into the chat; pet jumps at the end |
 | P-04 **[M]** | Switch a pet's provider, send again | New provider answers; prior history still shown |
 | P-05 **[M]** | Two pets, two different providers, same prompt | Both answer independently, no cross-talk |
@@ -37,7 +37,7 @@ Legend: **[A]** automated · **[M]** manual · **[S]** in the smoke set.
 | P-08 **[M]** | New Chat | History clears; next reply has no memory of the old thread |
 | P-09 **[M]** | Restart Agent | Process respawns; pet returns to idle |
 | P-10 **[M]** | Pick a model from the picker | Model applies; usage/cost line reflects it |
-| P-11 **[M]** | Set a working directory, ask "what files are here?" | Answer reflects that directory, not home |
+| P-11 **[M]** | Set a working directory in the middle of a chat, ask "what files are here?" | Answer reflects that directory, not the old one, and the agent still knows what was said |
 | P-12 **[M]** | Ask all pets… (broadcast) | Every spawned pet answers its own copy |
 | P-13 **[M]** | Attach a file, ask about it | Content reaches the agent |
 | P-14 **[M]** | Provider slash commands | Palette lists what the CLI advertised at init |
@@ -45,6 +45,8 @@ Legend: **[A]** automated · **[M]** manual · **[S]** in the smoke set.
 | P-16 **[A]** | An agent that asks about a file outside the folder, behind a link, or hidden | Always asks, whatever the pet may do with files |
 | P-17 **[A]** | "Allow in this chat" | Covers that command, or changes in the folder. Never written to the agent's own settings |
 | P-18 **[A]** | An agent reports back and exits | The app rests: no more than 1 % of a core |
+| P-19 **[A]** | An agent has nothing to do for ten minutes | It leaves, unless it left something running or was allowed something for the chat. The next message brings it back |
+| P-20 **[A]** | Several messages to Claude in one chat | Each is booked with what it added to the cost, not with the running total |
 
 ## 2. Adding and keeping pets
 
