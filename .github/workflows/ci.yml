@@ -85,22 +85,12 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
+      # Only the log. The app itself is not offered: it is published as source.
       - name: Upload the test log
         # Also after a failed self-test, which is when it matters most.
         if: ${{ !cancelled() && steps.self-test.outcome != 'skipped' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: self-test.log
-          archive: false
-          if-no-files-found: error
-
-      # upload-artifact drops executable bits and symlinks. ditto keeps both.
-      - name: Zip the app
-        run: ditto -c -k --keepParent "$APP" MiniPetAgents-debug.zip
-
-      - name: Upload the app
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          path: MiniPetAgents-debug.zip
           archive: false
           if-no-files-found: error
