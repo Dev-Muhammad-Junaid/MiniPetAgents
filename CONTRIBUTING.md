@@ -31,9 +31,10 @@ cd app && xcodebuild -scheme MiniPetAgents -configuration Debug build
 CI tests the pets that come with the app. It has no signed-in CLIs and never
 sends a real turn, so the rest of this section is still up to you.
 
-A check that is cancelled with "The job was not acquired by Runner" means GitHub
-had no Mac free. It says nothing about your change, and a maintainer can re-run
-it.
+It runs on an Intel Mac with macOS 15 and Xcode 26.3, because GitHub always has
+one free. A maintainer can start it on the newest Mac and Xcode under **Actions →
+CI → Run workflow**. If that one is cancelled with "The job was not acquired by
+Runner", GitHub had none, and it says nothing about the code.
 
 If you touched anything under `*Session.swift`, also run the provider contract
 check — it validates the arguments the app passes against each installed CLI's

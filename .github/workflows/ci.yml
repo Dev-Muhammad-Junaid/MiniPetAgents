@@ -4,6 +4,12 @@ on:
   pull_request:
   push:
     branches: [main, "feat/**"]
+  workflow_dispatch:
+    inputs:
+      newest:
+        description: On the newest Mac and Xcode. GitHub often has none free.
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -21,14 +27,14 @@ defaults:
 jobs:
   build-and-self-test:
     name: Build and self-test
-    # The hosted image with Xcode 27. It keeps every 27.x installed. GitHub is
-    # short of these Macs and drops a job that has waited 15 minutes for one.
-    # That isn't a broken build, so re-run it:
+    # An Intel Mac, because GitHub always has one: 11 of 11 jobs started within
+    # 40 seconds, against 11 of 32 on the image with Xcode 27. It is short of
+    # those and drops a job after 15 minutes, which isn't a broken build:
     # https://github.com/actions/runner-images/issues/15291
-    runs-on: xcode-27
+    runs-on: ${{ inputs.newest && 'xcode-27' || 'macos-15-intel' }}
     timeout-minutes: 30
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_${{ inputs.newest && '27.3' || '26.3' }}.app/Contents/Developer
       APP: build/Build/Products/Debug/Mini Pet Agents.app
     steps:
       - name: Check out
