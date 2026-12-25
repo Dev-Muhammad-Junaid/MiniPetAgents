@@ -41,13 +41,26 @@ final class NotchCommandCentre: NSObject {
     private static let margin: CGFloat = 24
     private static let tallest: CGFloat = 560
 
-    /// `geometry` is only given by tests and snapshots, which run beyond the
-    /// edge of the display.
-    init(controller: PetAgentsController?, geometry: NotchGeometry? = nil) {
+    init(controller: PetAgentsController) {
         self.controller = controller
-        model = NotchModel(geometry: geometry ?? NotchGeometry(Self.preferredScreen(pinned: controller?.pinnedScreenIndex ?? -1)))
+        model = NotchModel(geometry: NotchGeometry(Self.preferredScreen(pinned: controller.pinnedScreenIndex)))
         super.init()
         wireActions()
+    }
+
+    /// The real thing for checks and films: with no app around it, past the edge
+    /// of every display, and with no claim to the keyboard. Somebody may be at work
+    /// in another app while they run.
+    init(beyondDisplaysBy gap: CGFloat) {
+        let away = (NSScreen.screens.map(\.frame.maxX).max() ?? 4_000) + gap
+        model = NotchModel(geometry: NotchGeometry(screen: CGRect(x: away, y: 0, width: 1512, height: 982), safeTop: 32,
+                                                   left: CGRect(x: away, y: 950, width: 663.5, height: 32),
+                                                   right: CGRect(x: away + 848.5, y: 950, width: 663.5, height: 32), menuBar: 33))
+        takesKeyboard = false
+        super.init()
+        wireActions()
+        let g = model.geometry
+        pointerLocation = { NSPoint(x: g.centreX, y: g.screen.maxY - 10) }
     }
 
     deinit { stop() }
@@ -191,6 +204,7 @@ final class NotchCommandCentre: NSObject {
             if new == .expanded { introduce() }
             if new == .hidden { giveBackKeyboard() }
             depart(for: model.perch(in: new, model.mode))
+            catchUp()
             let flight = model.flight?.id
             let motion = new == .hidden || (new == .resting && old == .expanded) ? NotchMotion.close : NotchMotion.open
             let change = { self.model.stage = new }
@@ -226,11 +240,14 @@ final class NotchCommandCentre: NSObject {
         flights += 1
         let id = flights
         model.flight = .init(id: id, pet: pet, state: next.x > here.x ? .runRight : .runLeft)
-        panel?.contentView?.layoutSubtreeIfNeeded()
         // While it travels the pet is drawn nowhere else, so an animation that
         // never reports back must not be able to leave it missing.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.9 * NotchMotion.slowdown) { [weak self] in self?.land(id) }
     }
+
+    /// Draw what has changed so far. A view that is already waiting for an ordinary
+    /// update would take the next change along with it, and jump instead of move.
+    private func catchUp() { panel?.contentView?.layoutSubtreeIfNeeded() }
 
     private func land(_ id: Int?) {
         if let id, model.flight?.id == id { model.flight = nil }
@@ -240,6 +257,7 @@ final class NotchCommandCentre: NSObject {
     private func animate(to perch: NotchModel.Perch?, _ change: @escaping () -> Void) {
         guard model.stage == .expanded, panel?.isVisible == true else { return change() }
         depart(for: perch)
+        catchUp()
         let flight = model.flight?.id
         withAnimation(NotchMotion.pick(NotchMotion.morph, reduceMotion: Self.reduceMotion), change) { [weak self] in
             self?.land(flight)

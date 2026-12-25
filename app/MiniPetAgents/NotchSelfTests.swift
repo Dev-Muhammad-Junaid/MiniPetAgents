@@ -99,13 +99,12 @@ enum NotchSelfTest {
 
     /// The real window, beyond the edge of the display and without the keyboard.
     private static func window(_ expect: Expect) {
-        let away = (NSScreen.screens.map(\.frame.maxX).max() ?? 4_000) + 600
-        let g = NotchGeometry(screen: CGRect(x: away, y: 0, width: 1512, height: 982), safeTop: 32,
-                              left: CGRect(x: away, y: 950, width: 663.5, height: 32),
-                              right: CGRect(x: away + 848.5, y: 950, width: 663.5, height: 32), menuBar: 33)
-        let c = NotchCommandCentre(controller: nil, geometry: g)
-        c.takesKeyboard = false
+        let c = NotchCommandCentre(beyondDisplaysBy: 600), g = c.model.geometry
+        expect(!c.takesKeyboard && !NSScreen.screens.contains { $0.frame.intersects(g.screen) }, "the checks stay off your display and your keyboard")
         func point(at p: NSPoint) { c.pointerLocation = { p }; c.pointerMoved() }
+        /// From inside the run loop, where clicks and keys come from. An animation
+        /// that is started anywhere else may be skipped.
+        func act(_ body: @escaping () -> Void) { DispatchQueue.main.async(execute: body); wait(0.02) }
         point(at: NSPoint(x: g.centreX, y: g.screen.maxY - 10))
         wait(0.3)
         expect(c.panel == nil, "nothing is on screen while the pointer is only passing")
@@ -114,7 +113,7 @@ enum NotchSelfTest {
         expect(c.panel?.ignoresMouseEvents == false, "a click on the strip is ours")
         point(at: NSPoint(x: g.centreX, y: g.screen.maxY - 60))
         expect(c.panel?.ignoresMouseEvents == true, "a click on a browser tab below it is not")
-        c.open(mode: .chat)
+        act { c.open(mode: .chat) }
         wait(1)
         expect(c.model.stage == .expanded && c.model.mode == .chat, "opens straight into a chat")
         point(at: NSPoint(x: g.centreX - 390, y: g.screen.maxY - 200))
@@ -123,15 +122,18 @@ enum NotchSelfTest {
         for _ in 0..<40 where c.model.flight != nil { wait(0.1) }
         expect(c.model.flight == nil, "the travelling pet has landed")
         if let first = c.model.front?.id, c.model.pets.count > 1 {
-            c.model.step(1)
+            act { c.model.step(1) }
             for _ in 0..<40 where c.model.carousel.isMoving { wait(0.1) }
             wait(0.05)
             expect(c.model.front?.id != first && c.model.talk.pet == c.model.front?.id, "the words have followed the row to the next pet")
             c.model.bringToFront(first)
             expect(c.model.talk.pet == first, "and change at once when the row does not move")
         }
-        c.dismiss()
-        wait(0.9)
+        // Something else happens in the same moment, as when a reply comes in.
+        act { if let last = c.model.pets.last?.id { c.model.bringToFront(last) }; c.dismiss() }
+        wait(0.1)
+        expect(c.panel?.isVisible == true, "closing is a movement, whatever else happens in that moment")
+        wait(0.8)
         expect(c.panel?.isVisible == false, "closed, the window is gone from the screen")
         expect(c.stages.nextDeadline == nil, "and no timer is running")
         c.stop()
@@ -196,7 +198,7 @@ enum NotchSelfTest {
         expect(Welcome.introduction(to: ["ghost", "cat"], isAnswered: true) == nil, "once")
         expect(Welcome.introduction(to: ["ghost", "pip"], isAnswered: false) == nil && Welcome.introduction(to: [], isAnswered: false) == nil,
                "and not to someone who has one of ours, or no pets at all")
-        let centre = NotchCommandCentre(controller: nil, geometry: NotchSnapshots.notched)
+        let centre = NotchCommandCentre(beyondDisplaysBy: 3_000)
         var due: NotchModel.Greeting? = Welcome.introduction(to: ["ghost"], isAnswered: false)
         centre.introduction = { due }
         expect(centre.model.greeting == nil && centre.model.stage == .hidden, "the notch does not open for that")

@@ -217,14 +217,7 @@ enum NotchSnapshots {
 
     /// The real panel, past the edge of every display.
     private static func offScreen() -> NotchCommandCentre {
-        let away = (NSScreen.screens.map(\.frame.maxX).max() ?? 4_000) + 400
-        let g = NotchGeometry(screen: CGRect(x: away, y: 0, width: 1512, height: 982), safeTop: 32,
-                              left: CGRect(x: away, y: 950, width: 663.5, height: 32),
-                              right: CGRect(x: away + 848.5, y: 950, width: 663.5, height: 32), menuBar: 33)
-        let c = NotchCommandCentre(controller: nil, geometry: g)
-        // Somebody may be typing in another app while this runs.
-        c.takesKeyboard = false
-        c.pointerLocation = { NSPoint(x: g.centreX, y: g.screen.maxY - 10) }
+        let c = NotchCommandCentre(beyondDisplaysBy: 400)
         centre = c
         return c
     }
