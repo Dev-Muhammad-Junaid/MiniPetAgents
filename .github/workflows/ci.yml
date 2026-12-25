@@ -15,8 +15,9 @@ permissions:
   contents: read
 
 # A newer push to the same branch or pull request replaces the run in flight.
+# Runs on the newest Mac are counted separately, since they may wait long for it.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ inputs.newest && 'newest' || 'usual' }}
   cancel-in-progress: true
 
 defaults:
@@ -79,6 +80,7 @@ jobs:
             grep 'feature checks' self-test.log || echo "No result line. The app stopped early."
             echo
             awk '/^  [^ ]/ { section = $0; sub(/^ +/, "", section) }
+                 /^    FAIL / { sub(/^ +FAIL +/, ""); print "- **Failed** in *" section "*: " $0 }
                  /^    skip / { sub(/^ +skip +/, ""); print "- Skipped *" section "*: " $0 }' self-test.log
           } | tee -a "$GITHUB_STEP_SUMMARY"
           exit "$status"
