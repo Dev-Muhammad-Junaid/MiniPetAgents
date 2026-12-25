@@ -98,7 +98,8 @@ final class SpriteLayerView: NSView {
         loop.timeOffset = CACurrentMediaTime().truncatingRemainder(dividingBy: strip.duration)
         // Sprites change a few times a second. Saying so lets a ProMotion
         // display stay at a low refresh rate instead of running at 120 Hz.
-        loop.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 30, preferred: 15)
+        let rate = Float(min(30, max(12, (Double(strip.frames.count) / strip.duration).rounded())))
+        loop.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 30, preferred: rate)
         sprite.add(loop, forKey: "loop")
     }
 }

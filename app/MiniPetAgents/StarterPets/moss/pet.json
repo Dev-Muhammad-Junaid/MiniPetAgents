@@ -1,6 +1,6 @@
 {
-  "description" : "Grows on you. Never in a hurry, always finishes.",
-  "displayName" : "Moss",
-  "id" : "moss",
-  "spritesheetPath" : "spritesheet.png"
+  "description": "Lives in a pot. Never in a hurry, always finishes.",
+  "displayName": "Moss",
+  "id": "moss",
+  "spritesheetPath": "spritesheet.png"
 }

@@ -548,8 +548,8 @@ private struct PetListRow: View {
         placementChoice = PetLibrary.preferredPlacement(for: pet.slug)
         sizeChoice = PetLibrary.storedPerPetDisplayHeight(slug: pet.slug).map { "\(Int($0))" } ?? "default"
         DispatchQueue.global(qos: .utility).async {
-            let pack = pet.loadPack()
-            DispatchQueue.main.async { preview = pack?.previewFrame }
+            let frame = PetPack.preview(from: pet.folderURL)
+            DispatchQueue.main.async { preview = frame }
         }
     }
 
@@ -726,8 +726,8 @@ private struct PetCard: View {
         placementChoice = PetLibrary.preferredPlacement(for: pet.slug)
         sizeChoice = PetLibrary.storedPerPetDisplayHeight(slug: pet.slug).map { "\(Int($0))" } ?? "default"
         DispatchQueue.global(qos: .utility).async {
-            let pack = pet.loadPack()
-            DispatchQueue.main.async { preview = pack?.previewFrame }
+            let frame = PetPack.preview(from: pet.folderURL)
+            DispatchQueue.main.async { preview = frame }
         }
     }
 

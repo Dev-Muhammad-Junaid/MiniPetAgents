@@ -1,6 +1,6 @@
 {
-  "description" : "The one on the icon. Calm, curious, first to say hello.",
-  "displayName" : "Pip",
-  "id" : "pip",
-  "spritesheetPath" : "spritesheet.png"
+  "description": "Always has music on. First to say hello.",
+  "displayName": "Pip",
+  "id": "pip",
+  "spritesheetPath": "spritesheet.png"
 }

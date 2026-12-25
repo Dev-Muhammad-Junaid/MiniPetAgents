@@ -191,8 +191,10 @@ enum FeatureSelfTest {
                 guard let frames = pack.frames[state] else {
                     fail("\(pet.slug): missing \(state.rawValue)"); continue
                 }
-                expect(frames.count == expected,
-                       "\(pet.slug) \(state.rawValue): \(frames.count) frames, expected \(expected)")
+                // The usual sheet has a set number of frames. A smooth pet has more.
+                let smooth = pack.metadata.animations[state]?.strip != nil
+                expect(smooth ? frames.count > expected : frames.count == expected,
+                       "\(pet.slug) \(state.rawValue): \(frames.count) frames, expected \(smooth ? "more than " : "")\(expected)")
 
                 // The blank-frame bug: a padded cell inside the animation makes
                 // the pet vanish for a beat at the end of every cycle.
@@ -343,6 +345,14 @@ enum FeatureSelfTest {
                "a pack with no spritesheet is skipped")
         expect(PetPack.load(from: makeCase("badsheet", json: "{\"id\":\"x\"}", sheet: true)) == nil,
                "an undecodable spritesheet is skipped")
+        for numbers in ["\"from\":5,\"to\":2", "\"row\":0,\"frames\":-1", "\"strip\":\"idle.webp\",\"frames\":-3",
+                        "\"strip\":\"idle.webp\",\"frames\":999999999"] {
+            expect(PetPack.load(from: makeCase("numbers", json: "{\"animations\":{\"idle\":{\(numbers)}}}", sheet: true)) == nil,
+                   "impossible frame numbers are skipped: \(numbers)")
+        }
+        expect(PetState.allCases.allSatisfy { PetState.resolve($0.rawValue) == $0 }, "every movement is known by its own name")
+        let nosy = PetAnimation.decode(value: ["strip": "../../../secret.png", "frames": 2], defaultRow: 0, cols: 8)
+        expect(nosy?.strip == "secret.png", "a pet can only name pictures in its own folder")
         expect(PetPack.load(from: root.appendingPathComponent("does-not-exist")) == nil,
                "a missing directory is skipped")
     }

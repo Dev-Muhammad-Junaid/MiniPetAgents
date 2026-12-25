@@ -170,6 +170,10 @@ enum NotchSelfTest {
         for slug in Welcome.starters {
             let rows = Welcome.folder.map { PetPack.rows(PetState.allCases, from: $0.appendingPathComponent(slug)) } ?? [:]
             expect(rows.count == PetState.allCases.count, "\(slug) comes with the app and has every movement")
+            let usual = PetPack.usualRows(of: slug)
+            expect(rows.allSatisfy { $0.value.frames.count > (usual[$0.key]?.frames.count ?? .max) }, "\(slug) moves more smoothly than its usual sheet")
+            expect((Array(rows.values) + Array(usual.values)).allSatisfy { row in !row.frames.contains { SpriteHitGeometry.isBlank($0) } }, "\(slug) never blinks out")
+            expect(rows.values.allSatisfy { (60 / $0.fps).truncatingRemainder(dividingBy: 1) == 0 }, "\(slug) shows every frame for the same time")
         }
     }
 

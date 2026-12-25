@@ -1,0 +1,50 @@
+{
+  "animations" : {
+    "failed" : {
+      "fps" : 12,
+      "frames" : 24,
+      "strip" : "failed.webp"
+    },
+    "idle" : {
+      "fps" : 12,
+      "frames" : 30,
+      "strip" : "idle.webp"
+    },
+    "jumping" : {
+      "fps" : 30,
+      "frames" : 20,
+      "strip" : "jumping.webp"
+    },
+    "review" : {
+      "fps" : 20,
+      "frames" : 22,
+      "strip" : "review.webp"
+    },
+    "runLeft" : {
+      "fps" : 30,
+      "frames" : 20,
+      "strip" : "runLeft.webp"
+    },
+    "running" : {
+      "fps" : 15,
+      "frames" : 20,
+      "strip" : "running.webp"
+    },
+    "runRight" : {
+      "fps" : 30,
+      "frames" : 20,
+      "strip" : "runRight.webp"
+    },
+    "waiting" : {
+      "fps" : 15,
+      "frames" : 22,
+      "strip" : "waiting.webp"
+    },
+    "waving" : {
+      "fps" : 20,
+      "frames" : 18,
+      "strip" : "waving.webp"
+    }
+  },
+  "displayName" : "Bolt"
+}
