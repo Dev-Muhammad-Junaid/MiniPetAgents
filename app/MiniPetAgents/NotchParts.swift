@@ -38,38 +38,40 @@ struct ProviderGlyph: Shape {
     }
 }
 
-/// Our own mark in one line: the head of Iris, the cat in the menu bar.
+/// The app's mark, as on its icon: the notch, awake. The eyes are holes, because
+/// the menu bar only looks at how opaque a picture is.
+enum AppMark {
+    /// In a square of 24 with y pointing down. Straight edges fall on whole pixels at 18 points.
+    static let path: CGPath = {
+        func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x / 1.5, y: y / 1.5) }
+        let body = CGMutablePath()
+        body.move(to: at(1, 2))
+        body.addQuadCurve(to: at(5, 6), control: at(5, 2))
+        body.addArc(tangent1End: at(5, 23), tangent2End: at(12, 23), radius: 7 / 1.5)
+        body.addArc(tangent1End: at(31, 23), tangent2End: at(31, 16), radius: 7 / 1.5)
+        body.addLine(to: at(31, 6))
+        body.addQuadCurve(to: at(35, 2), control: at(31, 2))
+        body.closeSubpath()
+        let tail = CGMutablePath()
+        tail.move(to: at(25, 20))
+        tail.addArc(center: at(29, 27), radius: 4 / 1.5, startAngle: .pi, endAngle: -0.3, clockwise: true)
+        let eyes = CGMutablePath()
+        for x in [12.0, 21.5] { eyes.addEllipse(in: CGRect(origin: at(x - 2.75, 7.5), size: CGSize(width: 5.5 / 1.5, height: 9.5 / 1.5))) }
+        return body.union(tail.copy(strokingWithWidth: 4 / 1.5, lineCap: .round, lineJoin: .round, miterLimit: 4)).subtracting(eyes)
+    }()
+}
+
 struct PetMark: View {
     var size: CGFloat = 15
 
-    private struct Head: Shape {
+    private struct Mark: Shape {
         func path(in rect: CGRect) -> Path {
-            func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-                CGPoint(x: rect.minX + x / 24 * rect.width, y: rect.minY + y / 24 * rect.height)
-            }
-            var p = Path()
-            p.move(to: at(4.2, 3.4))
-            p.addLine(to: at(9.2, 6.7))
-            p.addQuadCurve(to: at(14.8, 6.7), control: at(12, 6.0))
-            p.addLine(to: at(19.8, 3.4))
-            p.addCurve(to: at(12, 21), control1: at(24.4, 13.4), control2: at(20.4, 21))
-            p.addCurve(to: at(4.2, 3.4), control1: at(3.6, 21), control2: at(-0.4, 13.4))
-            p.closeSubpath()
-            return p
+            Path(AppMark.path).applying(CGAffineTransform(translationX: rect.minX, y: rect.minY).scaledBy(x: rect.width / 24, y: rect.height / 24))
         }
     }
 
     var body: some View {
-        Head().stroke(style: StrokeStyle(lineWidth: size * 0.093, lineCap: .round, lineJoin: .round))
-            .overlay {
-                HStack(spacing: size * 0.17) {
-                    Capsule(style: .circular).frame(width: size * 0.12, height: size * 0.23)
-                    Capsule(style: .circular).frame(width: size * 0.12, height: size * 0.23)
-                }
-                .offset(y: size * 0.06)
-            }
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
+        Mark().frame(width: size, height: size).accessibilityHidden(true)
     }
 }
 

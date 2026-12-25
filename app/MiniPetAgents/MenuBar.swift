@@ -117,32 +117,22 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     // MARK: - Icon
 
-    /// The app's mark: Iris, the cat on the icon, as one flat shape. The eyes
-    /// are holes, because the menu bar only looks at how opaque an image is and
-    /// painted eyes would disappear.
+    /// The app's mark, with a dot when a pet needs you.
     static func icon(needsYou: Bool) -> NSImage {
-        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
-            NSColor.labelColor.set()
-            NSBezierPath(ovalIn: NSRect(x: 1.2, y: 1.6, width: 15.6, height: 12.2)).fill()
-            for side in [-1.0, 1.0] {
-                let ear = NSBezierPath()
-                ear.move(to: NSPoint(x: 9 + side * 6.75, y: 8.6))
-                ear.line(to: NSPoint(x: 9 + side * 6.1, y: 15.4))
-                ear.line(to: NSPoint(x: 9 + side * 1.9, y: 12.4))
-                ear.close()
-                ear.lineJoinStyle = .round
-                ear.lineWidth = 1.6
-                ear.fill()
-                ear.stroke()
-            }
-            let context = NSGraphicsContext.current
-            context?.compositingOperation = .destinationOut
-            for x in [5.3, 10.6] { NSBezierPath(ovalIn: NSRect(x: x, y: 5.4, width: 2.1, height: 4.4)).fill() }
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            context.saveGState()
+            context.scaleBy(x: 0.75, y: 0.75)
+            context.addPath(AppMark.path)
+            context.setFillColor(NSColor.labelColor.cgColor)
+            context.fillPath()
+            context.restoreGState()
             guard needsYou else { return true }
-            NSBezierPath(ovalIn: NSRect(x: 11.6, y: -1, width: 7, height: 7)).fill()
-            context?.compositingOperation = .sourceOver
-            NSColor(hex: PetStatus.needsYou.hex).set()
-            NSBezierPath(ovalIn: NSRect(x: 12.6, y: 0, width: 5, height: 5)).fill()
+            context.setBlendMode(.clear)
+            context.fillEllipse(in: CGRect(x: 11.9, y: -0.6, width: 6.7, height: 6.7))
+            context.setBlendMode(.normal)
+            context.setFillColor(NSColor(hex: PetStatus.needsYou.hex).cgColor)
+            context.fillEllipse(in: CGRect(x: 13, y: 0.5, width: 4.5, height: 4.5))
             return true
         }
         // A template follows the menu bar's own colour. The dot has a colour of
